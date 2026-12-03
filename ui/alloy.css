@@ -1,0 +1,802 @@
+/* Hallmark · pre-emit critique: P5 H4 E4 S5 R5 V4 */
+:root {
+  color-scheme: dark;
+  --ui: system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, monospace;
+  --finish-black: #000000;
+  --desk: var(--finish-black);
+  --chassis: var(--finish-black);
+  --panel-top: #111213;
+  --panel-bottom: var(--finish-black);
+  --rim: #42464a;
+  --edge: #18191a;
+  --text: #eff0ee;
+  --muted: #c1c7ca;
+  --mark: #7c858a;
+  --accent: #ffb56c;
+  --light: #ffffff38;
+  --glint: #ffffff08;
+  --shade: #00000048;
+  --shadow: #000000a3;
+  --well: #030303;
+  --satin-reflection: linear-gradient(135deg, #edf4fa1e, transparent 26%, #ffffff09 33%, transparent 48%);
+  --dial: var(--satin-reflection), conic-gradient(from -48deg, #414448, #0f1011 58deg, #040404 128deg, #26282a 177deg, #080909 242deg, #414448);
+  --cap: var(--satin-reflection), linear-gradient(135deg, #383a3d, #161719 32%, #060707 60%, #101112);
+  --rocker: var(--satin-reflection), linear-gradient(150deg, #3b3d40, #1a1b1c 32%, #070808 58%, #141516);
+}
+:root[data-theme="white"] {
+  color-scheme: light;
+  --finish-white: #ffffff;
+  --desk: #e5e7e9;
+  --chassis: #d9dcdf;
+  --panel-top: var(--finish-white);
+  --panel-bottom: #e8ebee;
+  --rim: #fff;
+  --edge: #8d9498;
+  --text: #20262a;
+  --muted: #424d53;
+  --mark: #626c72;
+  --accent: #9b3c05;
+  --light: #ffffffa8;
+  --glint: #ffffff24;
+  --shade: #20262a34;
+  --shadow: #20262a6e;
+  --well: #a4acb0;
+  --pearl-sheen: linear-gradient(145deg, #fff9, transparent 32%, #46526112 53%, #ffffff54 72%, transparent 90%);
+  --dial: var(--pearl-sheen), radial-gradient(ellipse at 28% 22%, var(--finish-white), #eef0f2 49%, #a8afb5);
+  --cap: var(--pearl-sheen), linear-gradient(155deg, var(--finish-white), #e4e7ea 42%, #b6bdc2 74%, #e8eaec);
+  --rocker: var(--pearl-sheen), linear-gradient(160deg, var(--finish-white), #e0e3e5 45%, #adb4b9 78%, #dadfe2);
+}
+alloy-knob, alloy-switch, alloy-fader { box-sizing: border-box; color: var(--text); font-family: var(--ui); display: grid; justify-items: center; gap: var(--alloy-gap, 7px); min-width: 0; margin: 0; align-content: start; }
+alloy-knob label, alloy-switch > span, alloy-fader label {
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
+  font-weight: 650;
+}
+alloy-knob .control-value, alloy-fader .control-value {
+  font: 12px var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+:is(alloy-knob, alloy-fader) .control-value {
+  padding: 4px 12px;
+  border-radius: 3px;
+  background: var(--well);
+  box-shadow: inset 0 2px 4px var(--shade), 0 1px var(--light);
+}
+:is(alloy-knob, alloy-fader) .control-value {
+  box-sizing: border-box;
+  width: 5ch;
+  padding-inline: 3px;
+  border: 0;
+  text-align: center;
+  appearance: textfield;
+}
+.control-value::-webkit-inner-spin-button,
+.control-value::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.control-value:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+alloy-knob .face {
+  --dial-inset: 11%;
+  width: min(100%, var(--alloy-knob-size, var(--knob-size, 208px)));
+  aspect-ratio: 1;
+  position: relative;
+  border-radius: 50%;
+}
+alloy-knob[data-size="small"] { --knob-size: 120px; }
+alloy-knob[data-size="nano"] { --knob-size: 60px; }
+alloy-knob .face input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: ns-resize;
+  touch-action: none;
+}
+alloy-knob .ticks, alloy-knob .ticks i, alloy-knob .dial, alloy-knob .dial::before, alloy-knob .dial::after { position: absolute; }
+alloy-knob .ticks { inset: 1%; border-radius: 50%; }
+alloy-knob .ticks i { inset: 0; transform: rotate(var(--angle)); }
+alloy-knob .ticks i::before {
+  border-radius: .5px;
+  content: "";
+  display: block;
+  width: 1px;
+  height: 4%;
+  margin-inline: auto;
+  background: var(--mark);
+}
+alloy-knob .ticks i:nth-child(5n + 1)::before { height: 6%; width: 2px; background: var(--muted); }
+alloy-knob .ticks i.lit::before {
+  background: var(--accent);
+  box-shadow: 0 0 3px var(--accent), 0 0 6px var(--accent);
+}
+alloy-knob .dial {
+  inset: var(--dial-inset);
+  border-radius: 50%;
+  background: repeating-conic-gradient(from 0deg, var(--shade) 0 1deg, var(--glint) 1.5deg 3deg);
+  box-shadow:
+    inset 1px 1px 1px var(--light),
+    inset -1px -1px 2px var(--shadow),
+    0 0 0 1px var(--edge),
+    1.6px 2.4px 3px 1px var(--shadow),
+    16.8px 21.6px 14px 1px var(--shade),
+    31.2px 38.4px 24px 2px var(--shade);
+}
+alloy-knob .dial::before {
+  content: "";
+  inset: 9%;
+  border-radius: inherit;
+  background: repeating-radial-gradient(circle, transparent 0 .8px, var(--glint) 1px, transparent 1.6px), var(--dial);
+  box-shadow: inset 1px 1px 2px var(--light), inset -2px -2px 4px var(--shade), 0 0 0 1px var(--well);
+}
+alloy-knob .dial::after {
+  content: "";
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, transparent, var(--accent) 22% 78%, transparent) center 14% / 3% 18% no-repeat;
+  transform: rotate(calc(-135deg + var(--level, .5) * 270deg + var(--dial-offset, 0deg)));
+}
+alloy-switch .rocker {
+  position: relative;
+  width: min(100%, var(--alloy-switch-width, 58px));
+  height: var(--alloy-switch-height, 112px);
+  padding: 3.5px;
+  border-radius: 8px;
+  border: 1px solid var(--edge);
+  background: var(--well);
+  box-shadow: inset 0 3px 7px var(--shadow), 0 1px var(--light);
+  cursor: pointer;
+  perspective: 110px;
+}
+alloy-switch .rocker span {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 4px;
+  background: repeating-linear-gradient(0deg, transparent 0 3px, var(--glint) 4px), var(--rocker);
+  transform: rotateX(-16deg);
+  box-shadow: inset 0 1px var(--light), 0 5px 5px var(--shadow);
+  transition: transform 130ms ease;
+}
+alloy-switch .rocker[aria-checked="true"] span { transform: rotateX(16deg); }
+alloy-switch .rocker span::after {
+  content: "";
+  position: absolute;
+  top: 16%;
+  left: calc(50% - 3px);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--well);
+  box-shadow: inset 0 1px 2px var(--shadow);
+}
+alloy-switch .rocker[aria-checked="true"] span::after { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+alloy-switch .rocker:hover span { filter: brightness(1.12); }
+alloy-fader .face { position: relative; display: grid; place-items: center; width: 100%; }
+alloy-fader[data-axis="vertical"] .face { height: var(--alloy-fader-height, 150px); max-width: 60px; }
+alloy-fader[data-axis="vertical"] .face::after {
+  content: "";
+  position: absolute;
+  inset: 6px 0;
+  width: 7px;
+  margin-inline: auto;
+  border: 1px solid var(--rim);
+  border-radius: 2px;
+  box-sizing: border-box;
+  background: var(--well);
+  pointer-events: none;
+}
+alloy-fader .face::before {
+  content: "";
+  position: absolute;
+  inset: 13px 3px;
+  background: repeating-linear-gradient(to bottom, var(--mark) 0 1px, transparent 1px 12px);
+  pointer-events: none;
+}
+alloy-fader .face input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+alloy-fader[data-axis="vertical"] .face input {
+  writing-mode: vertical-lr;
+  direction: rtl;
+}
+alloy-fader:not([data-axis="vertical"]) .face {
+  height: 32px;
+  background: linear-gradient(var(--well), var(--well)) center / calc(100% - 14px) 5px no-repeat,
+              linear-gradient(var(--rim), var(--rim)) center / calc(100% - 12px) 7px no-repeat;
+}
+alloy-fader .fader-thumb {
+  --grip-width: 14px;
+  --grip-height: 29px;
+  position: absolute;
+  z-index: 1;
+  box-sizing: border-box;
+  width: var(--grip-width);
+  height: var(--grip-height);
+  top: 50%;
+  left: calc(var(--level) * (100% - var(--grip-width)));
+  transform: translateY(-50%);
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  background: linear-gradient(var(--accent), var(--accent)) center / 1px 65% no-repeat, var(--cap);
+  box-shadow:
+    inset 1px 1px 1px var(--light),
+    inset -1px -1px 2px var(--shade),
+    0 0 0 1px var(--edge),
+    1.6px 2.4px 2px var(--shadow),
+    12px 16.8px 10px var(--shade),
+    21.6px 28.8px 16px 1px var(--shade);
+  cursor: grab;
+  touch-action: none;
+}
+alloy-fader[data-axis="vertical"] .fader-thumb {
+  --grip-width: min(100%, 34px);
+  --grip-height: 14px;
+  top: auto;
+  bottom: calc(var(--level) * (100% - var(--grip-height)));
+  left: 50%;
+  transform: translateX(-50%);
+  background-size: 67% 1px, auto;
+}
+alloy-fader .fader-thumb:hover { border-color: var(--mark); }
+alloy-fader .fader-thumb:active { cursor: grabbing; }
+alloy-fader[data-axis="horizontal"] .face::before {
+  inset: 4px 10px;
+  background: repeating-linear-gradient(to right, var(--mark) 0 1px, transparent 1px 12px);
+  mask-image: linear-gradient(to bottom, black 0 6px, transparent 6px 18px, black 18px);
+  -webkit-mask-image: linear-gradient(to bottom, black 0 6px, transparent 6px 18px, black 18px);
+}
+alloy-switch .rocker:focus-visible, alloy-knob .face:has(input:focus-visible), alloy-fader .face:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) {
+  alloy-switch .rocker span { transition: none; }
+}
+
+/* Apply to a control or to a container of controls. */
+[data-density="compact"] {
+  --alloy-gap: 4px;
+  --alloy-switch-width: 42px;
+  --alloy-switch-height: 64px;
+  --alloy-fader-height: 108px;
+}
+[data-density="compact"] alloy-knob:not([data-size]),
+alloy-knob[data-density="compact"]:not([data-size]) {
+  --knob-size: 96px;
+}
+:is(alloy-knob, alloy-fader)[data-readout="hidden"] .control-value { display: none; }
+:is(alloy-knob, alloy-fader)[data-label="hidden"] label,
+alloy-switch[data-label="hidden"] > span {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Smooth surfaces and neutral indicators from the original samples. */
+[data-variant="simple"] {
+  --sample-face: radial-gradient(ellipse at 23% 18%, #393b3d, #171819 33%, #050505 78%, #0f1011);
+  --sample-grip: linear-gradient(145deg, #37393b, #141516 38%, #060607 74%, #101112);
+  --sample-indicator: #e4e8ec;
+}
+:root[data-theme="white"] [data-variant="simple"] {
+  --sample-face: radial-gradient(ellipse at 30% 18%, var(--finish-white), transparent 47%), linear-gradient(150deg, #fafbfc, #ebedef 52%, #bfc4c8 86%, #dddfe1);
+  --sample-grip: var(--cap);
+  --sample-indicator: #525d68;
+}
+[data-variant="simple"] alloy-knob .dial {
+  background: var(--sample-face);
+}
+[data-variant="simple"] alloy-knob .dial::before {
+  inset: 5%;
+  background: none;
+  box-shadow: inset 1px 1px 1px var(--light), inset -1px -1px 2px var(--shade), 0 0 0 1px var(--glint);
+}
+[data-variant="simple"] alloy-knob .dial::after {
+  background: linear-gradient(var(--sample-indicator), var(--sample-indicator)) center 12% / 5% 10% no-repeat;
+}
+:is([data-variant="simple"], [data-variant="studio"], [data-variant="spun"]) alloy-switch .rocker {
+  width: min(100%, 68px);
+  height: 34px;
+  padding: 3px;
+  border-radius: 999px;
+}
+:is([data-variant="simple"], [data-variant="studio"], [data-variant="spun"]) alloy-switch .rocker span {
+  width: 50%;
+  border-radius: 999px;
+  background: var(--sample-grip, var(--rocker));
+  box-shadow: inset 1px 1px 1px var(--light), inset -1px -1px 2px var(--shade), 1px 2px 4px var(--shadow);
+  transform: none;
+}
+:is([data-variant="simple"], [data-variant="studio"], [data-variant="spun"]) alloy-switch .rocker[aria-checked="true"] span {
+  transform: translateX(100%);
+}
+:is([data-variant="simple"], [data-variant="studio"], [data-variant="spun"]) alloy-switch .rocker span::after { content: none; }
+[data-variant="simple"] alloy-switch .rocker span {
+  transform:translateX(var(--switch-offset, 0%));
+  transition:none;
+}
+[data-variant="simple"] alloy-switch .rocker[aria-checked="true"] span {
+  transform:translateX(calc(100% + var(--switch-offset, 0%)));
+}
+[data-variant="simple"] alloy-fader .fader-thumb {
+  border-radius: 5px;
+  background: linear-gradient(var(--sample-indicator), var(--sample-indicator)) center / 4px 65% no-repeat, var(--sample-grip);
+}
+[data-variant="simple"] alloy-fader[data-axis="vertical"] .fader-thumb {
+  background-size: 68% 3px, auto;
+}
+
+[data-variant="synth"] {
+  --panel-top: #101110;
+  --edge: #080a0b;
+  --rim: #444b4d;
+  --well: #090c0c;
+  --text: #e1e2d3;
+  --muted: #b4bfba;
+  --mark: #909d99;
+  --accent: #ff9c40;
+  --dial: var(--satin-reflection), radial-gradient(circle at 28% 24%, #45494a, #202425 45%, #070808);
+  --cap: var(--satin-reflection), linear-gradient(135deg, #555c5e, #171a1b);
+  --rocker: var(--satin-reflection), linear-gradient(150deg, #454a4b, #111414 70%);
+  --wood: #472111;
+  --wood-edge: #7a4521;
+}
+:root[data-theme="white"] [data-variant="synth"] {
+  --panel-top: var(--finish-white);
+  --panel-bottom: #ecece9;
+  --edge: #827e70;
+  --rim: #fffefd;
+  --well: #adb3ad;
+  --text: #1d2524;
+  --muted: #46534e;
+  --mark: #616d67;
+  --accent: #a24800;
+  --dial: radial-gradient(circle at 28% 24%, var(--finish-white), #e0e1df 45%, #a8aba9);
+  --cap: var(--pearl-sheen), linear-gradient(135deg, var(--finish-white), #e3e4e1 51%, #b3b7b4);
+  --rocker: linear-gradient(150deg, var(--finish-white), #b4b8b5 70%);
+}
+[data-variant="synth"] alloy-knob .dial::before { background: var(--dial); }
+[data-variant="synth"] alloy-fader .fader-thumb { border-radius: 1px; }
+
+alloy-push-button {
+  display: grid;
+  justify-items: center;
+}
+alloy-push-button button {
+  position: relative;
+  box-sizing: border-box;
+  min-height: 32px;
+  max-width: 100%;
+  padding: 3px 10px;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  background: var(--cap);
+  color: var(--text);
+  font: 650 11px var(--ui);
+  text-shadow: 0 1px var(--shade);
+  box-shadow: inset 0 1px var(--light), 0 2px 0 var(--edge), 0 4px 6px var(--shade);
+  cursor: pointer;
+}
+alloy-push-button button:hover { border-color: var(--mark); }
+alloy-push-button button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+alloy-push-button button:active {
+  transform: translateY(2px);
+  box-shadow: inset 0 2px 4px var(--shade);
+}
+[data-variant="simple"] alloy-push-button button {
+  border-radius: 999px;
+  background: var(--sample-grip);
+}
+[data-variant="synth"] alloy-push-button button {
+  border-radius: 2px;
+  color: var(--accent);
+}
+
+alloy-push-button[data-shape="round"] button {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 50%;
+}
+alloy-push-button[data-shape="round"] button::before {
+  content: "";
+  display: block;
+  width: 6px;
+  height: 6px;
+  margin: auto;
+  border-radius: 50%;
+  background: var(--muted);
+}
+alloy-push-button[data-shape="round"] button:active::before {
+  background: var(--accent);
+}
+
+/* A fixed bevel catches light without moving the grip or its hit target. */
+alloy-fader .fader-thumb::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border: 1px solid var(--glint);
+  border-radius: inherit;
+  pointer-events: none;
+}
+alloy-fader .fader-thumb:hover::before,
+alloy-knob .face:hover .dial::before {
+  outline: 1px solid var(--glint);
+  outline-offset: -2px;
+}
+
+[data-variant="analog"] {
+  --analog-blue: #63bac8;
+  --analog-yellow: #cbc356;
+  --analog-ink: #112528;
+  --analog-metal: conic-gradient(from -45deg, #fafafa, #797e82, #e5e8eb, #565b5f, #fafafa, #74787d, #fafafa);
+  --analog-black: #151a1c;
+  --text: var(--analog-ink);
+  --muted: var(--analog-ink);
+  --mark: var(--analog-ink);
+  --edge: var(--analog-black);
+  --well: var(--analog-black);
+  --accent: #76201c;
+  --cap: linear-gradient(135deg, #4d565a, #151a1c);
+  --rocker: var(--cap);
+}
+:root[data-theme="white"] [data-variant="analog"] {
+  --analog-blue: #b4dce3;
+  --analog-yellow: #ede6a7;
+}
+[data-variant="analog"] alloy-knob .dial {
+  background: repeating-conic-gradient(var(--analog-black) 0 3.6deg, #343c40 4.3deg 5.3deg, var(--analog-black) 6deg);
+}
+:is([data-variant="analog"], [data-variant="studio"]) alloy-knob .dial::before {
+  inset: 10%;
+}
+[data-variant="analog"] alloy-knob .dial::before {
+  background: var(--analog-metal);
+}
+[data-variant="analog"] alloy-knob .dial::after {
+  filter: drop-shadow(0 0 1px #151a1c);
+}
+[data-variant="analog"] alloy-knob .control-value { color: var(--analog-blue); }
+[data-variant="analog"] alloy-fader .fader-thumb { border-radius: 999px; }
+[data-variant="analog"] alloy-push-button { --text: #f2f4f4; }
+
+[data-variant="motion"] {
+  --panel-top: #141312;
+  --edge: #0b0a09;
+  --rim: #9e8b65;
+  --well: #11100e;
+  --text: #f1e0b7;
+  --muted: #c0b89f;
+  --mark: #96896c;
+  --accent: #ffc477;
+  --light: #f8e2b764;
+  --dial: conic-gradient(from -45deg, #504d46, #272624 24%, #383631 52%, #1c1b1a 76%, #504d46);
+  --cap: linear-gradient(135deg, #514b40, #292622 55%, #151413);
+  --rocker: var(--cap);
+  --motion-readout: #f1e0b7;
+  --motion-display: #0e0d0b;
+  --motion-led: #ad83ff;
+}
+:root[data-theme="white"] [data-variant="motion"] {
+  --panel-top: var(--finish-white);
+  --panel-bottom: #e4e4e2;
+  --text: #29231a;
+  --muted: #544837;
+  --mark: #6c5a40;
+  --accent: #854300;
+  --light: #ffffffb3;
+}
+[data-variant="motion"] alloy-knob .dial {
+  box-shadow: 0 0 0 2px var(--edge), 2.4px 4px 7px var(--shadow), 6.4px 9.6px 14px var(--shade);
+}
+[data-variant="motion"] alloy-knob .dial::before {
+  box-shadow: inset 0 0 0 1px var(--light), 0 0 0 2px var(--rim), 0 0 0 3px var(--well);
+}
+[data-variant="motion"] alloy-knob .control-value,
+[data-variant="motion"] alloy-fader .control-value {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--motion-display);
+  color: var(--motion-readout);
+  box-shadow: inset 0 1px 3px var(--shadow), 0 1px var(--light);
+}
+[data-variant="motion"] alloy-switch .rocker,
+[data-variant="motion"] alloy-fader .fader-thumb,
+[data-variant="motion"] alloy-push-button button {
+  border-color: var(--rim);
+}
+[data-variant="motion"] alloy-push-button button { color: var(--motion-readout); }
+[data-variant="motion"] alloy-push-button[data-shape="round"] button::before {
+  background: var(--motion-led);
+  box-shadow: 0 0 5px var(--motion-led);
+}
+
+alloy-push-button[data-shape="square"] button {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 5px;
+}
+alloy-push-button[data-shape="square"] button::before {
+  content: "";
+  display: block;
+  width: 10px;
+  height: 3px;
+  margin: auto;
+  border-radius: 2px;
+  background: var(--muted);
+}
+[data-variant="studio"] alloy-push-button button {
+  background: radial-gradient(ellipse at 30% 20%, var(--panel-top), var(--well));
+  border-color: var(--rim);
+}
+alloy-push-button[toggle] button[aria-pressed="true"] {
+  transform: translateY(1px);
+  box-shadow: inset 0 2px 4px var(--shadow), 0 1px var(--light);
+}
+alloy-push-button[toggle] button:is([aria-pressed="true"], :active)::before {
+  background: var(--accent);
+  box-shadow: 0 0 5px var(--accent);
+}
+alloy-push-button[toggle] button[aria-pressed="true"]:active {
+  transform: translateY(2px);
+}
+
+alloy-progress {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px;
+  color: var(--text);
+  font: 12px var(--mono);
+}
+alloy-progress .face {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  position: relative;
+  height: 24px;
+  background:
+    linear-gradient(var(--accent), var(--accent)) left center / calc(var(--level, 0) * 100%) 10px no-repeat,
+    linear-gradient(var(--well), var(--well)) center / 100% 10px no-repeat;
+  border-radius: 5px;
+}
+alloy-progress input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: ew-resize;
+  touch-action: pan-y;
+}
+alloy-progress .face:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+alloy-progress output {
+  grid-area: 1 / 2;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-variant="studio"] {
+  --panel-top: #131516;
+  --rim: #687681;
+  --well: #10151a;
+  --dial: radial-gradient(circle at 28% 24%, #484b4f, #181a1c 39%, #050606);
+  --cap: linear-gradient(145deg, #42464a, #161819 39%, #070808 85%, #151617);
+  --rocker: var(--cap);
+}
+:root[data-theme="white"] [data-variant="studio"] {
+  --panel-top: var(--finish-white);
+  --panel-bottom: #e6eaee;
+  --rim: #fcfdff;
+  --well: #a1adb7;
+  --dial: radial-gradient(circle at 28% 24%, #fff, #dce5ed 50%, #9aa8b5);
+  --cap: var(--pearl-sheen), linear-gradient(145deg, #fff, #d8e2eb 45%, #a1afbc);
+}
+[data-variant="studio"] alloy-knob .dial {
+  background: repeating-conic-gradient(from 0deg, var(--well) 0 1deg, var(--rim) 1.7deg 2.3deg, var(--well) 3deg);
+}
+[data-variant="studio"] alloy-knob .dial::before {
+  background:
+    repeating-radial-gradient(circle, transparent 0 1px, var(--glint) 1px 1.5px, transparent 1.5px 2.5px),
+    conic-gradient(from -48deg, var(--light), transparent 14% 42%, var(--glint) 53%, transparent 65% 90%, var(--light)),
+    var(--dial);
+  box-shadow: 0 0 0 1px var(--well), inset 1px 1px 2px var(--light), inset -2px -2px 3px var(--shade);
+}
+[data-variant="studio"] alloy-fader .fader-thumb {
+  border-radius: 5px;
+  border-color: var(--rim);
+  background:
+    linear-gradient(var(--text), var(--text)) center / 2px 58% no-repeat,
+    repeating-linear-gradient(0deg, transparent 0 1px, var(--glint) 1px 2px),
+    var(--cap);
+}
+[data-variant="studio"] alloy-fader[data-axis="vertical"] .fader-thumb {
+  background-size: 68% 2px, auto, auto;
+}
+
+/* A narrow bevel separates the moving parts from their recessed tracks. */
+alloy-fader[data-axis="vertical"] .face::after {
+  background: linear-gradient(90deg, var(--edge), var(--well) 45%, var(--well));
+  box-shadow: inset 1px 0 2px var(--shadow), 1px 0 var(--glint);
+}
+alloy-fader .fader-thumb::before {
+  border-top-color: var(--light);
+  border-left-color: var(--light);
+}
+
+alloy-fader .control-value { max-width: 100%; }
+[data-variant="analog"] alloy-fader .control-value { color: var(--analog-blue); }
+
+/* Turned aluminium catches the light in opposing fans. Only the index rotates. */
+[data-variant="spun"] {
+  --panel-top: #111314;
+  --well: #131c20;
+  --accent: #8ce5da;
+  --spun-index: #17343a;
+  --spun-face:
+    repeating-radial-gradient(circle, transparent 0 1px, #192b3c1a 1.4px, #ffffff22 1.8px, transparent 2.2px),
+    conic-gradient(from -52deg, #f3f6f5, #b8c2c6 24deg, #667177 73deg, #a9b4ba 125deg,
+      #e3e9e9 169deg, #a1adb4 203deg, #606d75 254deg, #9ba6ac 309deg, #f3f6f5);
+  --spun-brush: repeating-linear-gradient(0deg, transparent 0 1px, #283e501a 1.5px, transparent 2px);
+  --cap: linear-gradient(145deg, #f3f7f7, #b7c2c7 32%, #8a979e 58%, #c5ced1 87%, #89979e);
+  --sample-grip: var(--spun-face);
+}
+:root[data-theme="white"] [data-variant="spun"] {
+  --panel-top: var(--finish-white);
+  --panel-bottom: #e7ebed;
+  --well: #c2cbcd;
+  --accent: #08665f;
+}
+[data-variant="spun"] alloy-knob .dial {
+  background: linear-gradient(145deg, #edf3f4, #919fa5 29%, #465259 55%, #253239 85%, #657279);
+}
+[data-variant="spun"] alloy-knob .dial::before {
+  inset: 5%;
+  background: var(--spun-face);
+  box-shadow: inset 1px 1px 1px #fff9, inset -1px -1px 1px #28394080, 0 0 0 1px #48575f;
+}
+[data-variant="spun"] alloy-knob .dial::after {
+  background: linear-gradient(var(--spun-index), var(--spun-index)) center 11% / max(2px, 4%) 15% no-repeat;
+}
+[data-variant="spun"] alloy-fader .fader-thumb {
+  --index-size: 2px 66%;
+  border-color: #536068;
+  border-radius: 4px;
+  background: linear-gradient(var(--spun-index), var(--spun-index)) center / var(--index-size) no-repeat,
+    var(--spun-brush), var(--cap);
+}
+[data-variant="spun"] alloy-fader[data-axis="vertical"] .fader-thumb { --index-size: 66% 2px; }
+[data-variant="spun"] alloy-push-button button {
+  background: var(--spun-brush), var(--cap);
+  border-color: #627077;
+}
+[data-variant="spun"] alloy-push-button[data-shape="round"] button { background: var(--spun-face); }
+[data-variant="spun"] alloy-push-button button::before {
+  background: var(--spun-index);
+  box-shadow: 0 0 0 1px #39494e;
+}
+[data-variant="spun"] alloy-push-button button[aria-pressed="true"]::before {
+  background: #b9fff1;
+  box-shadow: 0 0 0 1px #426660, 0 0 4px #87f3d9;
+}
+[data-variant="spun"] alloy-progress .face {
+  background:
+    linear-gradient(#e1fff8, #78c7b8 42%, #379e92 63%, #64ab9f) left center / calc(var(--level, 0) * 100%) 8px no-repeat,
+    linear-gradient(#0d191c, #344147) center / 100% 8px no-repeat,
+    linear-gradient(#75838a, #d6dfe1) center / 100% 10px no-repeat;
+}
+
+/* Black anodising keeps the turned highlights local to the cut faces. */
+:root:not([data-theme="white"]) [data-variant="spun"] {
+  --spun-index: #b5c6c5;
+  --spun-face:
+    repeating-radial-gradient(circle, transparent 0 1px, #bbc4c911 1.4px, transparent 1.9px),
+    conic-gradient(from -50deg, #657074, #24282a 24deg, #080909 68deg, #131516 139deg,
+      #373c3e 169deg, #181b1c 197deg, #040505 258deg, #1d2021 320deg, #657074);
+  --cap: linear-gradient(145deg, #45494b, #222526 28%, #080909 67%, #1c1e1f);
+}
+:root:not([data-theme="white"]) [data-variant="spun"] alloy-knob .dial {
+  background: linear-gradient(140deg, #687075, #282b2d 27%, #030404 64%, #151718);
+}
+:root:not([data-theme="white"]) [data-variant="analog"] {
+  --text: #e4e9e9;
+  --muted: #c1cbcb;
+  --mark: #899798;
+  --accent: #e58b78;
+  --analog-black: var(--finish-black);
+  --cap: linear-gradient(135deg, #353b3c, #131617 40%, #030404);
+}
+:root:not([data-theme="white"]) [data-variant="motion"] {
+  --dial: conic-gradient(from -45deg, #383631, #0b0b0a 22%, #1e1d1b 49%, #030303 73%, #383631);
+  --cap: linear-gradient(140deg, #35322d, #151412 39%, #060606 72%, #171614);
+  --rim: #5a5140;
+}
+:root:not([data-theme="white"]) :is([data-variant="motion"], [data-variant="analog"], [data-variant="studio"]) alloy-push-button button {
+  background: var(--satin-reflection), var(--cap);
+}
+:root:not([data-theme="white"]) alloy-fader .fader-thumb::before {
+  background: linear-gradient(145deg, #edf4fa26, transparent 42% 75%, #cad8e212);
+}
+/* A fixed glint on the outer bevel fades before it reaches the shaded side. */
+:root:not([data-theme="white"]) alloy-knob .face::after,
+:root:not([data-theme="white"]) alloy-fader .fader-thumb::after,
+:root:not([data-theme="white"]) alloy-switch .rocker span::before,
+:root:not([data-theme="white"]) alloy-push-button button::after {
+  content: "";
+  position: absolute;
+  inset: var(--dial-inset, -1px);
+  border-radius: inherit;
+  box-shadow: inset 1px 1px 0 #e1e6ea55;
+  mask-image: linear-gradient(135deg, black 18%, transparent 73%);
+  pointer-events: none;
+}
+:root:not([data-theme="white"]) alloy-switch .rocker span::before { inset: 0; }
+:where(:root:not([data-theme="white"])) alloy-progress .face {
+  background:
+    linear-gradient(#fff4, transparent 48%, #0002) left center / calc(var(--level, 0) * 100%) 8px no-repeat,
+    linear-gradient(var(--accent), var(--accent)) left center / calc(var(--level, 0) * 100%) 8px no-repeat,
+    linear-gradient(#080a0c, var(--well)) center / 100% 8px no-repeat,
+    linear-gradient(#070809, #ffffff30) center / 100% 10px no-repeat;
+}
+
+alloy-level-meter {
+  display: inline-grid;
+  grid-template-columns: 12px minmax(34px, auto) 12px;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--edge);
+  border-radius: var(--meter-radius, 5px);
+  background: var(--meter-housing, var(--well));
+  box-shadow: inset 1px 1px var(--light), inset -1px -1px var(--shade);
+  color: var(--meter-ink, var(--text));
+  font: 10px var(--mono);
+  text-align: center;
+}
+.meter-channel, .meter-scale {
+  display: grid;
+  grid-template-rows: repeat(15, 8px) auto;
+  gap: 3px;
+  align-items: center;
+}
+.meter-cell {
+  height: 5px;
+  border-radius: var(--meter-cell-radius, 1px);
+  background: currentColor;
+  opacity: .16;
+}
+.meter-cell.lit {
+  --led: var(--meter-signal, #75dca2);
+  opacity: 1;
+  background: linear-gradient(#fff4, transparent), var(--led);
+  box-shadow: 0 0 4px color-mix(in srgb, var(--led) 45%, transparent);
+}
+.meter-cell.lit[data-zone="warning"] { --led: var(--meter-warning, #ffce69); }
+.meter-cell.lit[data-zone="peak"] { --led: #ff7167; }
+
+:root[data-theme="white"] alloy-level-meter {
+  --meter-housing: #22272b;
+  --meter-ink: #edf1f3;
+}
+[data-variant="simple"] { --meter-cell-radius: 3px; }
+[data-variant="spun"] { --meter-signal: #79dcd0; --meter-cell-radius: 3px; }
+[data-variant="synth"] { --meter-signal: #b5cb75; --meter-warning: #ffaa46; --meter-radius: 2px; }
+[data-variant="studio"] { --meter-signal: #80c7ee; }
+[data-variant="analog"] { --meter-signal: #82dfcb; --meter-warning: #eee36e; --meter-radius: 2px; }
+[data-variant="motion"] { --meter-signal: #dbc59a; --meter-warning: #ffaf65; --meter-radius: 8px; }
