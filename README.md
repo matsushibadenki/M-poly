@@ -2,6 +2,8 @@
 
 KORG multi/polyの公開仕様を参考にした、Tauri 2 + Rustのスタンドアロン・アナログモデリングシンセサイザーです。UIには `web-components3D` の `simple` デザインを使用しています。日本語、英語、简体中文の表示を切り替えられます。
 
+![macOSで動作するM-poly。オシレーター、出力メーター、演奏中の鍵盤を表示](docs/screenshots/m-poly-macos.png)
+
 ## 起動
 
 macOSでRustとXcode Command Line Toolsが利用できる環境から実行します。
