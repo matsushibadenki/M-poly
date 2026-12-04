@@ -23,6 +23,25 @@ cargo run --release --manifest-path src-tauri/Cargo.toml --features custom-proto
 
 [設計調査・実装の対応表・ロードマップ](docs/design.md)
 
+## DAWで使う（VST3・Audio Unit）
+
+macOS用のVST3とAUv2をビルドします。VST3対応DAWでは `M-poly.vst3`、Logic ProやGarageBandなどのAudio Unit対応DAWでは `M-poly.component` をソフトウェア音源として読み込みます。MIDIでステレオ音源を演奏し、DAWの標準パラメータ画面で6種の内蔵プリセット、音量、カットオフ、レゾナンス、リバーブを操作できます。パラメータをDAWからオートメーションし、プロジェクトに保存できます。
+
+```sh
+./plugins/build-macos.sh
+```
+
+成果物は `plugins/target/macos-<アーキテクチャ>/` 内です。DAWと同じアーキテクチャでビルドしてください。既定はビルド環境と同じアーキテクチャです。別のアーキテクチャを選ぶ場合は対応するRustターゲットを追加し、`MPOLY_ARCH=arm64` または `MPOLY_ARCH=x86_64` を指定します。
+
+| ファイル | macOSの配置先 |
+| --- | --- |
+| `M-poly.vst3` | `~/Library/Audio/Plug-Ins/VST3/` |
+| `M-poly.component` | `~/Library/Audio/Plug-Ins/Components/` |
+
+配置後はDAWでプラグインを再スキャンします。AUv2は `auval -v aumu Mply Mtsb` で検証できます。
+
+プラグインはスタンドアロン版と同じRust音源を使用します。プラグイン形式への接続にはISCライセンスの[DISTRHO Plugin Framework](https://github.com/DISTRHO/DPF)を使用し、ビルド時に固定したリビジョンを取得します。
+
 ## Development
 
 ```sh

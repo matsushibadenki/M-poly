@@ -1,0 +1,16 @@
+#pragma once
+
+#define DISTRHO_PLUGIN_NAME "M-poly"
+#define DISTRHO_PLUGIN_BRAND "Matsushiba"
+#define DISTRHO_PLUGIN_URI "https://github.com/matsushibadenki/M-poly"
+#define DISTRHO_PLUGIN_CLAP_ID "studio.moltipoly.plugin.au"
+#define DISTRHO_PLUGIN_BRAND_ID Mtsb
+#define DISTRHO_PLUGIN_UNIQUE_ID Mply
+#define DISTRHO_PLUGIN_HAS_UI 0
+#define DISTRHO_PLUGIN_IS_SYNTH 1
+#define DISTRHO_PLUGIN_IS_RT_SAFE 1
+#define DISTRHO_PLUGIN_NUM_INPUTS 0
+#define DISTRHO_PLUGIN_NUM_OUTPUTS 2
+#define DISTRHO_PLUGIN_WANT_MIDI_INPUT 1
+#define DISTRHO_PLUGIN_WANT_PROGRAMS 1
+#define DISTRHO_PLUGIN_WANT_TIMEPOS 1

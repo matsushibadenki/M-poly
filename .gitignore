@@ -1,3 +1,4 @@
 /src-tauri/target/
 .DS_Store
 /src-tauri/gen/
+/plugins/target/

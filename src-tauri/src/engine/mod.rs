@@ -1,5 +1,6 @@
 mod effects;
 mod ladder;
+pub mod midi;
 mod osc;
 pub mod patch;
 mod voice;

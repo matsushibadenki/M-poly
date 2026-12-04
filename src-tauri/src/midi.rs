@@ -1,6 +1,9 @@
 #[cfg(target_os = "macos")]
 mod backend {
-    use crate::{audio::Input, engine::Event};
+    use crate::{
+        audio::Input,
+        engine::{Event, midi::channel_event},
+    };
     use std::{
         ffi::{CStr, c_char, c_void},
         slice,
@@ -71,33 +74,8 @@ mod backend {
                 return None;
             }
             self.index = 0;
-            let owner = 1 + (self.status & 0x0f);
             let [a, b] = self.data;
-            match kind {
-                0x80 => Some(Event::NoteOff { owner, note: a }),
-                0x90 => Some(Event::NoteOn {
-                    owner,
-                    note: a,
-                    velocity: b,
-                }),
-                0xa0 => Some(Event::PolyPressure {
-                    owner,
-                    note: a,
-                    value: b,
-                }),
-                0xb0 if a == 64 => Some(Event::Sustain { owner, on: b >= 64 }),
-                0xb0 if a == 1 => Some(Event::Wheel {
-                    owner,
-                    value: b as f32 / 127.,
-                }),
-                0xb0 if matches!(a, 120 | 123) => Some(Event::ReleaseOwner(owner)),
-                0xd0 => Some(Event::ChannelPressure { owner, value: a }),
-                0xe0 => Some(Event::Bend {
-                    owner,
-                    value: (f32::from(u16::from(b) << 7 | u16::from(a)) - 8192.) / 8192.,
-                }),
-                _ => None,
-            }
+            channel_event(self.status, a, b)
         }
     }
     struct Context {
