@@ -1,4 +1,9 @@
-use super::{CONTROL, Pad, ladder::Ladder, osc, patch::*};
+use super::{
+    CONTROL, Pad,
+    ladder::{Ladder, RESAMPLER_DELAY},
+    osc,
+    patch::*,
+};
 use std::f32::consts::{FRAC_PI_2, PI};
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -76,20 +81,61 @@ impl Contour {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Alignment {
+    #[default]
+    None,
+    ParallelA,
+    ParallelB,
+    SeriesB,
+}
+
+#[derive(Default)]
+struct Delay {
+    samples: [f32; RESAMPLER_DELAY],
+    head: usize,
+}
+
+impl Delay {
+    #[inline]
+    fn process(&mut self, input: f32) -> f32 {
+        let output = std::mem::replace(&mut self.samples[self.head], input);
+        self.head = (self.head + 1) % RESAMPLER_DELAY;
+        output
+    }
+}
+
 #[derive(Default)]
 struct FilterState {
+    kind: u8,
     ladder: Ladder,
     integrators: [f32; 2],
 }
 impl FilterState {
-    fn tick(&mut self, input: f32, kind: u8, coeff: f32, res: f32) -> f32 {
-        if kind == 4 {
+    fn configure(
+        &mut self,
+        kind: u8,
+        coefficient: f32,
+        resonance: f32,
+        immediate: bool,
+        oversampled: bool,
+    ) {
+        if kind == 0 {
+            if self.kind != 0 {
+                self.ladder = Ladder::default();
+            }
+            self.ladder
+                .configure(coefficient, resonance, immediate, oversampled);
+        }
+        self.kind = kind;
+    }
+
+    fn tick(&mut self, input: f32, coeff: f32, res: f32) -> f32 {
+        if self.kind == 4 {
             return input;
         }
-        if kind == 0 {
-            return self
-                .ladder
-                .process(input, coeff / (1. + coeff), 0.65 + res * 3.65);
+        if self.kind == 0 {
+            return self.ladder.process(input);
         }
         let damping = 1.8 - 1.68 * res;
         let [s1, s2] = self.integrators;
@@ -97,7 +143,7 @@ impl FilterState {
         let bp = (s1 + (input - s2) * coeff) / (1. + coeff * (coeff + damping));
         let lp = s2 + coeff * bp;
         self.integrators = [2. * bp - s1, 2. * lp - s2];
-        match kind {
+        match self.kind {
             2 => input - damping * bp - lp,
             3 => bp * 1.3,
             _ => lp,
@@ -139,6 +185,9 @@ pub struct Voice {
     tuning: [f32; 4],
     env: [Contour; 4],
     filter: [FilterState; 2],
+    alignment: Alignment,
+    filter_delay: Delay,
+    series: bool,
     coeff: [f32; 2],
     res: [f32; 2],
     lfo_phase: [f32; 5],
@@ -191,6 +240,9 @@ impl Voice {
             tuning,
             env: std::array::from_fn(|_| Contour::default()),
             filter: std::array::from_fn(|_| FilterState::default()),
+            alignment: Alignment::None,
+            filter_delay: Delay::default(),
+            series: false,
             coeff: [0.; 2],
             res: [0.; 2],
             lfo_phase,
@@ -228,6 +280,7 @@ impl Voice {
         let was_active = self.active;
         if !same_layer {
             self.filter = std::array::from_fn(|_| FilterState::default());
+            self.filter_delay = Delay::default();
             self.env = std::array::from_fn(|_| Contour::default());
         }
         if !was_active {
@@ -376,6 +429,23 @@ impl Voice {
             * (1. + mods[4]).clamp(0., 2.);
         let pan = (prog.pan + mods[5] * 0.5).clamp(0., 1.) * FRAC_PI_2;
         self.pan = [pan.cos(), pan.sin()];
+        let oversampled = Ladder::oversamples(rate);
+        let alignment = match (
+            prog.series,
+            oversampled && prog.filters[0].kind == 0,
+            oversampled && prog.filters[1].kind == 0,
+        ) {
+            (true, true, _) => Alignment::SeriesB,
+            (false, false, true) => Alignment::ParallelA,
+            (false, true, false) => Alignment::ParallelB,
+            _ => Alignment::None,
+        };
+        if alignment != self.alignment {
+            self.alignment = alignment;
+            self.filter_delay = Delay::default();
+        }
+        self.series = prog.series;
+        let new_voice = frame <= self.start + CONTROL as u64;
         for (i, filter) in prog.filters.iter().enumerate() {
             let cut = filter.cutoff
                 + tone_variation * 0.07
@@ -385,15 +455,18 @@ impl Voice {
                 + (self.note as f32 - 60.) * filter.keytrack * 0.0036;
             let target =
                 (PI * (20. * 940.0_f32.powf(cut.clamp(0., 1.))).min(rate * 0.21) / rate).tan();
-            self.cutoff_mod[i] += (target - self.cutoff_mod[i])
-                * if frame <= self.start + CONTROL as u64 {
-                    1.
-                } else {
-                    0.088
-                };
+            self.cutoff_mod[i] +=
+                (target - self.cutoff_mod[i]) * if new_voice { 1. } else { 0.088 };
             self.coeff[i] = self.cutoff_mod[i];
             self.res[i] =
                 (filter.resonance + mods[6] * 0.5 + pad.pos[1] * perf.xy * 0.29).clamp(0., 1.);
+            self.filter[i].configure(
+                filter.kind,
+                self.coeff[i],
+                self.res[i],
+                new_voice,
+                oversampled,
+            );
         }
 
         let drift_clock = frame as f64 / rate as f64;
@@ -449,19 +522,23 @@ impl Voice {
         bins[0] += 0.65 * extra;
         bins[1] += 0.35 * extra;
         let drive = 0.9 + prog.drive * 3.;
-        let a = self.filter[0].tick(
-            (bins[0] * drive).tanh(),
-            prog.filters[0].kind,
-            self.coeff[0],
-            self.res[0],
-        );
-        let b = self.filter[1].tick(
-            (bins[1] * drive + if prog.series { a } else { 0. }).tanh(),
-            prog.filters[1].kind,
+        let mut a = self.filter[0].tick((bins[0] * drive).tanh(), self.coeff[0], self.res[0]);
+        let mut b_input = bins[1] * drive;
+        // Recombine the direct signal and the resampled ladder at the same frame.
+        if self.alignment == Alignment::SeriesB {
+            b_input = self.filter_delay.process(b_input);
+        }
+        let mut b = self.filter[1].tick(
+            (b_input + if self.series { a } else { 0. }).tanh(),
             self.coeff[1],
             self.res[1],
         );
-        let mixed = if prog.series { b } else { (a + b) * 0.76 };
+        match self.alignment {
+            Alignment::ParallelA => a = self.filter_delay.process(a),
+            Alignment::ParallelB => b = self.filter_delay.process(b),
+            _ => {}
+        }
+        let mixed = if self.series { b } else { (a + b) * 0.76 };
         self.amp += (self.amp_target - self.amp) * smooth;
         self.level = self.amp;
         for i in 0..2 {

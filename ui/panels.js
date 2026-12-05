@@ -1,6 +1,6 @@
 export const tabs = { osc: 'Oscillators', filter: 'Filters', mod: 'Modulation', motion: 'Motion', effects: 'Effects' };
 export const waves = ['Saw', 'Pulse', 'Triangle', 'Sine', 'Wavetable', 'Wavefold', 'Saw + pulse'];
-const models = ['Ladder LP', 'State LP', 'State HP', 'State BP', 'Bypass'];
+const models = ['Ladder LP 24 dB/oct', 'State LP', 'State HP', 'State BP', 'Bypass'];
 const lfoWaves = ['Sine', 'Triangle', 'Pulse', 'Sample/hold'];
 const envelopes = ['Amp envelope', 'Filter envelope', 'EG 3', 'EG 4'];
 const lfos = ['LFO 1', 'LFO 2', 'LFO 3', 'LFO 4', 'LFO 5'];

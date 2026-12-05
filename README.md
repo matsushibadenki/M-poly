@@ -1,6 +1,6 @@
 # M-poly
 
-KORG multi/polyの公開仕様を参考にした、Tauri 2 + Rustのスタンドアロン・アナログモデリングシンセサイザーです。UIには `web-components3D` の `simple` デザインを使用しています。日本語、英語、简体中文の表示を切り替えられます。
+KORG multi/polyの公開仕様を参考にした、Rust製のアナログモデリングシンセサイザーです。macOSではTauri 2のスタンドアロン版と、VST3・Audio Unit（AUv2）のプラグイン版を使えます。UIには `web-components3D` の `simple` デザインを使用しています。日本語、英語、简体中文の表示を切り替えられます。
 
 ![macOSで動作するM-poly。オシレーター、出力メーター、演奏中の鍵盤を表示](docs/screenshots/m-poly-macos.png)
 
@@ -21,6 +21,14 @@ cargo run --release --manifest-path src-tauri/Cargo.toml --features custom-proto
 - **パネル**　編集パネル右上の ↗ で分離し、分離先の ▣ またはウインドウを閉じる操作でドックに戻します。出力パネル下の ∿ はネイティブのオシロスコープを開きます。
 - **保存**　上部の ↓ で現在のパフォーマンスに名前を付けて保存します。保存した音色は音色メニューのユーザー欄から呼び出せます。音色と表示設定はmacOSのアプリデータフォルダ内の `performances.json` に保存します。
 
+### 24 dB/octラダーフィルター
+
+スタンドアロン版のフィルタータブで、フィルター AまたはBのモデルに「ラダー LP 24 dB/oct」を選びます。4段それぞれに非線形飽和を持たせ、レゾナンスの帰還を同じサンプル内で解きます。レゾナンスを最大付近まで上げると、入力をきっかけにカットオフ付近で自己発振します。
+
+176.4 kHz未満では2倍オーバーサンプリングで折り返しを抑え、直列・並列ルーティングで経路を合成する際は相対遅延を補正します。44.1、48、96、192 kHzでのテストでは、2.4〜4.8 kHzの阻止帯域で23.8〜24.0 dB/octの減衰を測定しました。
+
+既存プリセットと保存済み音色を読み込めます。ラダーを使う音色には新しい飽和・共振特性が反映されます。VST3とAUv2も同じフィルター処理を使います。
+
 [設計調査・実装の対応表・ロードマップ](docs/design.md)
 
 ## DAWで使う（VST3・Audio Unit）
@@ -38,7 +46,7 @@ macOS用のVST3とAUv2をビルドします。VST3対応DAWでは `M-poly.vst3`�
 | `M-poly.vst3` | `~/Library/Audio/Plug-Ins/VST3/` |
 | `M-poly.component` | `~/Library/Audio/Plug-Ins/Components/` |
 
-配置後はDAWでプラグインを再スキャンします。AUv2は `auval -v aumu Mply Mtsb` で検証できます。
+配置後はDAWでプラグインを再スキャンします。VST3はApple SiliconとRosetta上でMIDI発音を確認しました。AUv2はApple SiliconでAppleの検証ツールに合格しています。AUv2の検証コマンドは `auval -strict -v aumu Mply Mtsb` です。
 
 プラグインはスタンドアロン版と同じRust音源を使用します。プラグイン形式への接続にはISCライセンスの[DISTRHO Plugin Framework](https://github.com/DISTRHO/DPF)を使用し、ビルド時に固定したリビジョンを取得します。
 
