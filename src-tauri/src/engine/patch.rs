@@ -40,6 +40,14 @@ impl Default for Oscillator {
     }
 }
 
+// Model IDs are persisted in saved performances. Keep existing IDs stable.
+pub const LADDER_24: u8 = 0;
+pub const LADDER_12: u8 = 5;
+
+pub fn is_ladder(model: u8) -> bool {
+    matches!(model, LADDER_24 | LADDER_12)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Filter {
@@ -52,7 +60,7 @@ pub struct Filter {
 impl Default for Filter {
     fn default() -> Self {
         Self {
-            kind: 0,
+            kind: LADDER_24,
             cutoff: 0.63,
             resonance: 0.25,
             env: 0.63,
@@ -441,7 +449,7 @@ impl Performance {
                     ("filters", unit, Some(param)) => {
                         let filter = &mut layer.filters[index(unit, 2)?];
                         match param {
-                            "kind" => filter.kind = choice(4),
+                            "kind" => filter.kind = choice(LADDER_12),
                             "cutoff" => filter.cutoff = value,
                             "resonance" => filter.resonance = value,
                             "env" => filter.env = value,
@@ -513,9 +521,9 @@ impl Performance {
                     && l.oscillators
                         .iter()
                         .all(|o| o.wave <= 6 && all(&[o.level, o.tune, o.fine, o.shape, o.balance]))
-                    && l.filters
-                        .iter()
-                        .all(|f| f.kind <= 4 && all(&[f.cutoff, f.resonance, f.env, f.keytrack]))
+                    && l.filters.iter().all(|f| {
+                        f.kind <= LADDER_12 && all(&[f.cutoff, f.resonance, f.env, f.keytrack])
+                    })
                     && l.envelopes.iter().all(|e| {
                         e.curve <= 2
                             && all(&[e.delay, e.attack, e.hold, e.decay, e.sustain, e.release])

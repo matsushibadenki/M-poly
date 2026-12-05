@@ -120,12 +120,13 @@ impl FilterState {
         immediate: bool,
         oversampled: bool,
     ) {
-        if kind == 0 {
-            if self.kind != 0 {
+        if is_ladder(kind) {
+            if !is_ladder(self.kind) {
                 self.ladder = Ladder::default();
             }
             self.ladder
                 .configure(coefficient, resonance, immediate, oversampled);
+            self.ladder.set_slope(kind == LADDER_12, immediate);
         }
         self.kind = kind;
     }
@@ -134,7 +135,7 @@ impl FilterState {
         if self.kind == 4 {
             return input;
         }
-        if self.kind == 0 {
+        if is_ladder(self.kind) {
             return self.ladder.process(input);
         }
         let damping = 1.8 - 1.68 * res;
@@ -432,8 +433,8 @@ impl Voice {
         let oversampled = Ladder::oversamples(rate);
         let alignment = match (
             prog.series,
-            oversampled && prog.filters[0].kind == 0,
-            oversampled && prog.filters[1].kind == 0,
+            oversampled && is_ladder(prog.filters[0].kind),
+            oversampled && is_ladder(prog.filters[1].kind),
         ) {
             (true, true, _) => Alignment::SeriesB,
             (false, false, true) => Alignment::ParallelA,

@@ -87,20 +87,20 @@ function toggle(path, label) {
     if (node.button) node.value = Boolean(valueAt(path));
   });
 }
-function selectControl(label, values, handler) {
+function selectControl(label, values, handler, order = values.keys()) {
   const select = el('select','control-select');
   select.setAttribute('aria-label', t(label));
   select.title = t(label);
-  values.forEach((label, i) => {
-    const option = el('option','',t(label));
+  for (const i of order) {
+    const option = el('option','',t(values[i]));
     option.value = String(i);
     select.append(option);
-  });
+  }
   select.addEventListener('change', () => handler(Number(select.value)));
   return select;
 }
-function select(path, label, opts, offset = 0) {
-  const node = selectControl(label, opts, i => edit(path, i / (opts.length - 1)));
+function select(path, label, opts, offset = 0, order) {
+  const node = selectControl(label, opts, i => edit(path, i / (opts.length - 1)), order);
   node.dataset.path = path;
   return bind(node, () => { const value = valueAt(path);
     node.value = String(pending.has(path) ? Math.round(value * (opts.length - 1)) : Number(value) - offset); });

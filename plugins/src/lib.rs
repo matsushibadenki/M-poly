@@ -5,7 +5,7 @@ mod engine;
 use engine::{
     Engine, Event,
     midi::channel_event,
-    patch::{PRESETS, Performance},
+    patch::{LADDER_12, LADDER_24, PRESETS, Performance},
 };
 use std::ffi::c_char;
 
@@ -28,15 +28,8 @@ impl Instrument {
         }
     }
 
-    fn parameters(
-        &mut self,
-        preset: u32,
-        volume: f32,
-        cutoff: f32,
-        resonance: f32,
-        reverb: f32,
-        tempo: f64,
-    ) {
+    fn parameters(&mut self, preset: u32, trims: [f32; 4], slopes: [u32; 2], tempo: f64) {
+        let [volume, cutoff, resonance, reverb] = trims;
         let changed = u32::from(self.base.preset) != preset;
         if changed
             && let Ok(preset) = u8::try_from(preset)
@@ -51,7 +44,12 @@ impl Instrument {
             next.bpm = ((tempo as f32 - 40.) / 200.).clamp(0., 1.);
         }
         for layer in &mut next.layers {
-            for filter in &mut layer.filters {
+            for (filter, slope) in layer.filters.iter_mut().zip(slopes) {
+                filter.kind = match slope {
+                    1 => LADDER_12,
+                    2 => LADDER_24,
+                    _ => filter.kind,
+                };
                 filter.cutoff = (filter.cutoff + cutoff).clamp(0., 1.);
                 filter.resonance = (filter.resonance + resonance).clamp(0., 1.);
             }
@@ -87,9 +85,16 @@ unsafe extern "C" fn mpoly_parameters(
     cutoff: f32,
     resonance: f32,
     reverb: f32,
+    slope_a: u32,
+    slope_b: u32,
     tempo: f64,
 ) {
-    instrument.parameters(preset, volume, cutoff, resonance, reverb, tempo);
+    instrument.parameters(
+        preset,
+        [volume, cutoff, resonance, reverb],
+        [slope_a, slope_b],
+        tempo,
+    );
 }
 
 #[unsafe(no_mangle)]
@@ -162,15 +167,40 @@ mod tests {
     }
 
     #[test]
+    fn host_slopes_can_override_and_restore_each_factory_filter() {
+        let mut instrument = Instrument::new(48_000.);
+        let trims = [0.72, 0., 0., 0.];
+        instrument.parameters(3, trims, [1, 2], 0.);
+        for layer in &instrument.engine.performance.layers {
+            assert_eq!(
+                layer.filters.map(|filter| filter.kind),
+                [LADDER_12, LADDER_24]
+            );
+        }
+        instrument.parameters(3, trims, [2, 1], 0.);
+        for layer in &instrument.engine.performance.layers {
+            assert_eq!(
+                layer.filters.map(|filter| filter.kind),
+                [LADDER_24, LADDER_12]
+            );
+        }
+        instrument.parameters(3, trims, [0, 0], 0.);
+        assert_eq!(
+            instrument.engine.performance,
+            Performance::factory(3).unwrap()
+        );
+    }
+
+    #[test]
     fn parameter_trims_follow_the_factory_preset() {
         let mut instrument = Instrument::new(48_000.);
-        instrument.parameters(1, 0.3, 0.1, 0., -0.1, 90.);
+        instrument.parameters(1, [0.3, 0.1, 0., -0.1], [0, 0], 90.);
         let performance = instrument.engine.performance;
         assert_eq!(performance.preset, 1);
         assert_eq!(performance.volume, 0.3);
         assert_eq!(performance.bpm(), 90.);
         assert!((performance.layers[0].filters[0].cutoff - 0.56).abs() < 0.0001);
-        instrument.parameters(1, 0.72, 0., 0., 0., 0.);
+        instrument.parameters(1, [0.72, 0., 0., 0.], [0, 0], 0.);
         assert_eq!(
             instrument.engine.performance,
             Performance::factory(1).unwrap()

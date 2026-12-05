@@ -605,6 +605,29 @@ mod tests {
     }
 
     #[test]
+    fn filter_edits_keep_legacy_ids_and_serialize_each_ladder_slope() {
+        let mut patch = Performance::default();
+        let a = "layers.0.filters.0.kind";
+        let b = "layers.0.filters.1.kind";
+        for id in 0..=patch::LADDER_12 {
+            patch
+                .edit(a, f32::from(id) / f32::from(patch::LADDER_12))
+                .unwrap();
+            assert_eq!(patch.layers[0].filters[0].kind, id);
+            assert!(patch.validate());
+        }
+        patch.edit(b, 0.).unwrap();
+        let saved = serde_json::to_string(&patch).unwrap();
+        let restored: Performance = serde_json::from_str(&saved).unwrap();
+        assert_eq!(
+            restored.layers[0].filters.map(|filter| filter.kind),
+            [patch::LADDER_12, patch::LADDER_24]
+        );
+        assert_eq!(restored, patch);
+        assert!(restored.validate());
+    }
+
+    #[test]
     fn poly_pressure_changes_only_the_matching_note_and_channel() {
         let mut patch = Performance::default();
         patch.layers[0].drift = 0.;

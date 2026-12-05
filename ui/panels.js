@@ -1,6 +1,8 @@
 export const tabs = { osc: 'Oscillators', filter: 'Filters', mod: 'Modulation', motion: 'Motion', effects: 'Effects' };
 export const waves = ['Saw', 'Pulse', 'Triangle', 'Sine', 'Wavetable', 'Wavefold', 'Saw + pulse'];
-const models = ['Ladder LP 24 dB/oct', 'State LP', 'State HP', 'State BP', 'Bypass'];
+// Keep the stored model IDs while displaying the two ladder slopes together.
+const models = ['Ladder LP 24 dB/oct', 'State LP', 'State HP', 'State BP', 'Bypass', 'Ladder LP 12 dB/oct'];
+const modelOrder = [0, 5, 1, 2, 3, 4];
 const lfoWaves = ['Sine', 'Triangle', 'Pulse', 'Sample/hold'];
 const envelopes = ['Amp envelope', 'Filter envelope', 'EG 3', 'EG 4'];
 const lfos = ['LFO 1', 'LFO 2', 'LFO 3', 'LFO 4', 'LFO 5'];
@@ -14,7 +16,8 @@ export function renderPanel(kind, context, content, state) {
   const group = (...children) => el('div', 'knob-row', ...children);
   const knobs = (path, specs) => specs.map(([name, label]) => knob(`${path}.${name}`, label));
   const section = (label, ...children) => el('section', 'module', el('h3', 'module-label', t(label)), ...children);
-  const side = (label, path, opts) => el('div', 'side-module', el('h3', 'module-label', t(label)), select(path, 'Model', opts));
+  const filterModel = (label, path) => el('div', 'side-module',
+    el('h3', 'module-label', t(label)), select(path, 'Model', models, 0, modelOrder));
 
   if (kind === 'osc') {
     const rows = Array.from({ length: 4 }, (_, i) => {
@@ -33,7 +36,7 @@ export function renderPanel(kind, context, content, state) {
   if (kind === 'filter') {
     for (let i = 0; i < 2; i++) {
       const path = `${prefix}.filters.${i}`;
-      content.append(el('div','filter-row', side(i === 0 ? 'Filter A' : 'Filter B', path + '.kind', models),
+      content.append(el('div','filter-row', filterModel(i === 0 ? 'Filter A' : 'Filter B', path + '.kind'),
         group(...knobs(path, [['cutoff','Cutoff'], ['resonance','Resonance'], ['env','Envelope'], ['keytrack','Key track']]))));
     }
     content.append(el('div','oscillator-footer',

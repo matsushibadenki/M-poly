@@ -4,6 +4,7 @@
 use super::CONTROL;
 
 pub const RESAMPLER_DELAY: usize = 8;
+const TAP_STEP: f32 = 1. / 64.;
 
 #[derive(Default)]
 pub struct Ladder {
@@ -17,6 +18,8 @@ pub struct Ladder {
     increment: [f32; 2],
     remaining: usize,
     oversampled: bool,
+    tap_mix: f32,
+    target_tap: f32,
 }
 
 impl Ladder {
@@ -52,6 +55,13 @@ impl Ladder {
         self.target = target;
     }
 
+    pub fn set_slope(&mut self, twelve_db: bool, immediate: bool) {
+        self.target_tap = if twelve_db { 1. } else { 0. };
+        if immediate {
+            self.tap_mix = self.target_tap;
+        }
+    }
+
     pub fn process(&mut self, input: f32) -> f32 {
         if self.remaining > 0 {
             self.remaining -= 1;
@@ -64,13 +74,16 @@ impl Ladder {
         }
 
         let [g, feedback] = self.parameters;
+        // Crossfade the taps at the host rate while keeping the ladder's feedback alive.
+        self.tap_mix += (self.target_tap - self.tap_mix).clamp(-TAP_STEP, TAP_STEP);
+        let tap_mix = self.tap_mix;
         let input = input * 1.1;
         if !self.oversampled {
-            return self.step(input, g, feedback);
+            return self.step(input, g, feedback, tap_mix);
         }
         push(&mut self.input, input);
-        let first = self.step(self.input[4], g, feedback);
-        let second = self.step(2. * halfband(&self.input), g, feedback);
+        let first = self.step(self.input[4], g, feedback, tap_mix);
+        let second = self.step(2. * halfband(&self.input), g, feedback, tap_mix);
         push(&mut self.even, first);
         // Decimate on the even phase. Its odd-tap history ends on the previous frame.
         let output = 0.5 * self.even[4] + halfband(&self.odd);
@@ -79,7 +92,7 @@ impl Ladder {
     }
 
     #[inline]
-    fn step(&mut self, input: f32, g: f32, feedback: f32) -> f32 {
+    fn step(&mut self, input: f32, g: f32, feedback: f32, tap_mix: f32) -> f32 {
         // The trapezoidal memory is the last output plus a half-step of slope.
         // Extrapolate one full step before solving the nonlinear residuals.
         let mut y: [f32; 4] = std::array::from_fn(|i| 2. * self.memory[i] - self.nodes[i]);
@@ -127,7 +140,8 @@ impl Ladder {
         }
         self.memory = std::array::from_fn(|i| 2. * y[i] - self.memory[i]);
         self.nodes = y;
-        y[3]
+        // The 12 dB/oct output taps stage two. Resonance still feeds back stage four.
+        y[3] * (1. - tap_mix) + y[1] * tap_mix
     }
 }
 
@@ -186,17 +200,44 @@ mod tests {
     }
 
     #[test]
-    fn four_pole_stopband_has_about_24_db_per_octave() {
+    fn ladder_taps_have_twelve_and_twenty_four_db_per_octave_rolloff() {
         for rate in [44_100., 48_000., 96_000., 192_000.] {
-            let gain = |frequency| {
-                let mut ladder = configured(rate, 400., 0.);
-                tone_amplitude(rate, frequency, |i| {
-                    ladder.process(0.001 * (TAU * frequency * i as f32 / rate).sin())
-                })
-            };
-            let slope = 20. * (gain(2_400.) / gain(4_800.)).log10();
-            assert!((23.5..25.5).contains(&slope), "{rate} Hz: {slope} dB/oct");
+            for (twelve_db, expected) in [(true, 12.), (false, 24.)] {
+                let gain = |frequency| {
+                    let mut ladder = configured(rate, 400., 0.);
+                    ladder.set_slope(twelve_db, true);
+                    tone_amplitude(rate, frequency, |i| {
+                        ladder.process(0.001 * (TAU * frequency * i as f32 / rate).sin())
+                    })
+                };
+                let slope = 20. * (gain(2_400.) / gain(4_800.)).log10();
+                assert!((slope - expected).abs() < 0.75, "{rate} Hz: {slope} dB/oct");
+            }
         }
+    }
+
+    #[test]
+    fn slope_crossfade_keeps_the_live_feedback_state() {
+        let mut changing = configured(48_000., 900., 0.8);
+        let mut reference = configured(48_000., 900., 0.8);
+        for i in 0..1_024 {
+            if i == 512 {
+                changing.set_slope(true, false);
+            }
+            if i == 576 {
+                assert_eq!(changing.tap_mix, 1.);
+                changing.set_slope(false, false);
+            }
+            let input = 0.25 * (TAU * 220. * i as f32 / 48_000.).sin();
+            let output = changing.process(input);
+            reference.process(input);
+            assert_eq!(changing.nodes, reference.nodes);
+            assert!(output.is_finite());
+            if i == 512 {
+                assert_eq!(changing.tap_mix, TAP_STEP);
+            }
+        }
+        assert_eq!(changing.tap_mix, 0.);
     }
 
     #[test]
@@ -241,7 +282,7 @@ mod tests {
                 if oversampled {
                     ladder.process(input)
                 } else {
-                    ladder.step(input * 1.1, g, feedback)
+                    ladder.step(input * 1.1, g, feedback, 0.)
                 }
             })
         };

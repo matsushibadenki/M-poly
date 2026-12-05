@@ -13,7 +13,8 @@ Instrument* mpoly_create(double sampleRate);
 void mpoly_destroy(Instrument*);
 void mpoly_reset(Instrument*);
 void mpoly_parameters(Instrument*, uint32_t preset, float volume,
-                      float cutoff, float resonance, float reverb, double tempo);
+                      float cutoff, float resonance, float reverb,
+                      uint32_t slopeA, uint32_t slopeB, double tempo);
 void mpoly_midi(Instrument*, uint8_t status, uint8_t a, uint8_t b);
 void mpoly_render(Instrument*, float* left, float* right, uint32_t frames);
 uint32_t mpoly_preset_count();
@@ -23,7 +24,7 @@ const char* mpoly_preset_name(uint32_t index, std::size_t* length);
 START_NAMESPACE_DISTRHO
 
 namespace {
-enum ParameterId { Preset, Volume, Cutoff, Resonance, Reverb, ParameterCount };
+enum ParameterId { Preset, Volume, Cutoff, Resonance, Reverb, FilterA, FilterB, ParameterCount };
 
 struct ParameterInfo {
     const char* name;
@@ -39,7 +40,16 @@ constexpr ParameterInfo parameters[] = {
     {"Cutoff Trim", "cutoff_trim", 0.0f, -1.0f, 1.0f},
     {"Resonance Trim", "resonance_trim", 0.0f, -1.0f, 1.0f},
     {"Reverb Trim", "reverb_trim", 0.0f, -1.0f, 1.0f},
+    {"Filter A Model", "filter_a_model", 0.0f, 0.0f, 2.0f},
+    {"Filter B Model", "filter_b_model", 0.0f, 0.0f, 2.0f},
 };
+
+constexpr const char* filterModels[] = {"Preset Model", "Ladder 12 dB/oct", "Ladder 24 dB/oct"};
+
+bool isChoice(uint32_t index)
+{
+    return index == Preset || index == FilterA || index == FilterB;
+}
 
 float maximum(uint32_t index)
 {
@@ -77,17 +87,20 @@ protected:
         parameter.ranges.min = info.minimum;
         parameter.ranges.max = maximum(index);
         parameter.hints = kParameterIsAutomatable;
-        if (index != Preset)
+        if (!isChoice(index))
             return;
 
         parameter.hints |= kParameterIsInteger;
-        const uint32_t count = mpoly_preset_count();
+        const uint32_t count = static_cast<uint32_t>(parameter.ranges.max) + 1;
         parameter.enumValues.count = static_cast<uint8_t>(count);
         parameter.enumValues.restrictedMode = true;
         parameter.enumValues.values = new ParameterEnumerationValue[count];
         for (uint32_t i = 0; i < count; ++i) {
             parameter.enumValues.values[i].value = static_cast<float>(i);
-            initProgramName(i, parameter.enumValues.values[i].label);
+            if (index == Preset)
+                initProgramName(i, parameter.enumValues.values[i].label);
+            else
+                parameter.enumValues.values[i].label = filterModels[i];
         }
     }
 
@@ -116,7 +129,7 @@ protected:
         if (index >= ParameterCount || !std::isfinite(value))
             return;
         const float clamped = std::max(parameters[index].minimum, std::min(maximum(index), value));
-        values[index].store(index == Preset ? std::round(clamped) : clamped,
+        values[index].store(isChoice(index) ? std::round(clamped) : clamped,
                             std::memory_order_relaxed);
     }
 
@@ -138,6 +151,8 @@ protected:
         mpoly_parameters(instrument, static_cast<uint32_t>(getParameterValue(Preset)),
                          getParameterValue(Volume), getParameterValue(Cutoff),
                          getParameterValue(Resonance), getParameterValue(Reverb),
+                         static_cast<uint32_t>(getParameterValue(FilterA)),
+                         static_cast<uint32_t>(getParameterValue(FilterB)),
                          bbt.valid ? bbt.beatsPerMinute : 0.0);
 
         uint32_t cursor = 0;
