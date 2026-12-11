@@ -179,6 +179,7 @@ pub struct Voice {
     pub level: f32,
     last: u64,
     phase: [f32; 4],
+    sync_carry: [f32; 4],
     step: [f32; 4],
     levels: [f32; 4],
     balances: [f32; 4],
@@ -234,6 +235,7 @@ impl Voice {
             level: 0.,
             last: 0,
             phase,
+            sync_carry: [0.; 4],
             step: [0.; 4],
             levels: [0.; 4],
             balances: [0.5; 4],
@@ -279,6 +281,9 @@ impl Voice {
         } = trigger;
         let same_layer = self.layer == layer;
         let was_active = self.active;
+        if !was_active || !same_layer {
+            self.sync_carry = [0.; 4];
+        }
         if !same_layer {
             self.filter = std::array::from_fn(|_| FilterState::default());
             self.filter_delay = Delay::default();
@@ -495,25 +500,44 @@ impl Voice {
     pub fn tick(&mut self, prog: &Layer, tables: &osc::Tables, smooth: f32) -> [f32; 2] {
         let mut bins = [0.; 2];
         let mut signals = [0.; 4];
-        let mut wrapped = false;
+        let reset = osc::wrap_time(self.phase[0], self.step[0]);
         for i in 0..4 {
             let osc = &prog.oscillators[i];
-            let phase = if i > 0 && prog.xmod > 0. {
-                (self.phase[i] + signals[0] * prog.xmod * 0.42).rem_euclid(1.)
-            } else {
-                self.phase[i]
-            };
-            let raw = osc::sample(osc.wave, phase, self.step[i], self.shapes[i], tables);
-            signals[i] = raw;
-            let next = self.phase[i] + self.step[i];
-            self.phase[i] = if i == 0 {
-                wrapped = next >= 1.;
-                next.fract()
-            } else if wrapped && osc.sync {
+            let synced = i != 0 && osc.sync;
+            let modulation_source = (i == 0 && prog.xmod > 0.) || (i < 2 && prog.ring > 0.);
+            if self.levels[i] == 0. && !modulation_source && !synced {
+                // Keep the running phase if this oscillator is enabled later.
+                self.phase[i] = (self.phase[i] + self.step[i]).fract();
+                self.sync_carry[i] = 0.;
+                continue;
+            }
+            let modulation = if i == 0 {
                 0.
             } else {
-                next.fract()
+                signals[0] * prog.xmod * 0.42
             };
+            let wave = osc::Wave {
+                kind: osc.wave,
+                step: self.step[i],
+                shape: self.shapes[i],
+                tables,
+            };
+            let (raw, next) = if synced {
+                wave.sync(self.phase[i], modulation, reset, &mut self.sync_carry[i])
+            } else {
+                let phase = if modulation == 0. {
+                    self.phase[i]
+                } else {
+                    (self.phase[i] + modulation).rem_euclid(1.)
+                };
+                let carry = std::mem::take(&mut self.sync_carry[i]);
+                (
+                    wave.sample(phase) + carry,
+                    (self.phase[i] + self.step[i]).fract(),
+                )
+            };
+            self.phase[i] = next;
+            signals[i] = raw;
             let val = raw * self.levels[i];
             bins[0] += val * (1. - self.balances[i]);
             bins[1] += val * self.balances[i];
