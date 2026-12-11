@@ -105,17 +105,56 @@ impl Delay {
     }
 }
 
+const DRIVE_APPROX_LIMIT: f32 = 3.;
+
 // [7/6] Pade approximation to tanh near zero. Keep libm outside the
 // interval where the approximation error is below 2e-6.
 #[inline]
 fn saturate_voice(input: f32) -> f32 {
-    if input.abs() > 3. {
+    if input.abs() > DRIVE_APPROX_LIMIT {
         return input.tanh();
     }
     let square = input * input;
     let numerator = input * (135_135. + square * (17_325. + square * (378. + square)));
     let denominator = 135_135. + square * (62_370. + square * (3_150. + 28. * square));
     numerator / denominator
+}
+
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+#[inline]
+fn saturate_four(input: [f32; 4]) -> [f32; 4] {
+    use std::arch::aarch64::*;
+
+    // SAFETY: this path is compiled with NEON. Both arrays have four readable/writable lanes.
+    unsafe {
+        let x = vld1q_f32(input.as_ptr());
+        if vmaxvq_f32(vabsq_f32(x)) > DRIVE_APPROX_LIMIT {
+            return input.map(saturate_voice);
+        }
+        let square = vmulq_f32(x, x);
+        let numerator = vfmaq_f32(
+            vdupq_n_f32(135_135.),
+            square,
+            vfmaq_f32(
+                vdupq_n_f32(17_325.),
+                square,
+                vaddq_f32(vdupq_n_f32(378.), square),
+            ),
+        );
+        let denominator = vfmaq_f32(
+            vdupq_n_f32(135_135.),
+            square,
+            vfmaq_f32(
+                vdupq_n_f32(62_370.),
+                square,
+                vfmaq_n_f32(vdupq_n_f32(3_150.), square, 28.),
+            ),
+        );
+        let saturated = vdivq_f32(vmulq_f32(x, numerator), denominator);
+        let mut output = [0.; 4];
+        vst1q_f32(output.as_mut_ptr(), saturated);
+        output
+    }
 }
 
 #[derive(Default)]
@@ -203,6 +242,8 @@ pub struct Voice {
     alignment: Alignment,
     filter_delay: Delay,
     series: bool,
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    batch_ladders: bool,
     coeff: [f32; 2],
     res: [f32; 2],
     lfo_phase: [f32; 5],
@@ -261,6 +302,8 @@ impl Voice {
             alignment: Alignment::None,
             filter_delay: Delay::default(),
             series: false,
+            #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+            batch_ladders: false,
             coeff: [0.; 2],
             res: [0.; 2],
             lfo_phase,
@@ -303,6 +346,10 @@ impl Voice {
         }
         if !same_layer {
             self.filter = std::array::from_fn(|_| FilterState::default());
+            #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+            {
+                self.batch_ladders = false;
+            }
             self.filter_delay = Delay::default();
             self.env = std::array::from_fn(|_| Contour::default());
         }
@@ -501,6 +548,16 @@ impl Voice {
             );
         }
 
+        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+        {
+            // Close to self-oscillation, small rounding or input changes can alter phase.
+            // Keep both the scalar ladder and the original partial sum in that range.
+            self.batch_ladders = !oversampled
+                && !prog.series
+                && prog.filters.iter().all(|filter| is_ladder(filter.kind))
+                && self.res.iter().all(|&res| res < 0.90);
+        }
+
         let drift_clock = frame as f64 / rate as f64;
         for (i, osc) in prog.oscillators.iter().enumerate() {
             let semitones = ((osc.tune - 0.5) * 48.).round() + (osc.fine - 0.5) * 0.7;
@@ -523,7 +580,13 @@ impl Voice {
         }
     }
 
-    pub fn tick(&mut self, prog: &Layer, tables: &osc::Tables, smooth: f32) -> [f32; 2] {
+    #[inline]
+    fn oscillator_mix(
+        &mut self,
+        prog: &Layer,
+        tables: &osc::Tables,
+        use_fold_table: bool,
+    ) -> [f32; 2] {
         let mut bins = [0.; 2];
         let mut signals = [0.; 4];
         let reset = osc::wrap_time(self.phase[0], self.step[0]);
@@ -547,6 +610,7 @@ impl Voice {
                 step: self.step[i],
                 shape: self.shapes[i],
                 tables,
+                use_fold_table,
             };
             let (raw, next) = if synced {
                 wave.sync(self.phase[i], modulation, reset, &mut self.sync_carry[i])
@@ -573,9 +637,12 @@ impl Voice {
         bins[0] += 0.65 * extra;
         bins[1] += 0.35 * extra;
         let drive = 0.9 + prog.drive * 3.;
-        let mut a =
-            self.filter[0].tick(saturate_voice(bins[0] * drive), self.coeff[0], self.res[0]);
-        let mut b_input = bins[1] * drive;
+        [bins[0] * drive, bins[1] * drive]
+    }
+
+    pub fn tick(&mut self, prog: &Layer, tables: &osc::Tables, smooth: f32) -> [f32; 2] {
+        let [a_input, mut b_input] = self.oscillator_mix(prog, tables, false);
+        let mut a = self.filter[0].tick(saturate_voice(a_input), self.coeff[0], self.res[0]);
         // Recombine the direct signal and the resampled ladder at the same frame.
         if self.alignment == Alignment::SeriesB {
             b_input = self.filter_delay.process(b_input);
@@ -591,6 +658,41 @@ impl Voice {
             _ => {}
         }
         let mixed = if self.series { b } else { (a + b) * 0.76 };
+        self.apply_amp(mixed, smooth)
+    }
+
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    pub fn tick_pair(
+        a: &mut Self,
+        b: &mut Self,
+        programs: &[Layer; LAYERS],
+        tables: &osc::Tables,
+        smooth: f32,
+    ) -> Option<[[f32; 2]; 2]> {
+        if !a.active || !b.active || !a.batch_ladders || !b.batch_ladders {
+            return None;
+        }
+        let [a0, a1] = a.oscillator_mix(&programs[a.layer], tables, true);
+        let [b0, b1] = b.oscillator_mix(&programs[b.layer], tables, true);
+        let [filter_a0, filter_a1] = &mut a.filter;
+        let [filter_b0, filter_b1] = &mut b.filter;
+        let [a0, a1, b0, b1] = super::ladder::process_four(
+            [
+                &mut filter_a0.ladder,
+                &mut filter_a1.ladder,
+                &mut filter_b0.ladder,
+                &mut filter_b1.ladder,
+            ],
+            saturate_four([a0, a1, b0, b1]),
+        );
+        Some([
+            a.apply_amp((a0 + a1) * 0.76, smooth),
+            b.apply_amp((b0 + b1) * 0.76, smooth),
+        ])
+    }
+
+    #[inline]
+    fn apply_amp(&mut self, mixed: f32, smooth: f32) -> [f32; 2] {
         self.amp += (self.amp_target - self.amp) * smooth;
         self.level = self.amp;
         for i in 0..2 {
@@ -604,6 +706,47 @@ impl Voice {
 #[cfg(test)]
 mod tests {
     use super::saturate_voice;
+
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    #[test]
+    fn high_resonance_keeps_the_original_signal_path() {
+        use super::{ChannelExpression, LADDER_24, Pad, Performance, Trigger, Voice};
+
+        let mut perf = Performance::default();
+        perf.layers[0].filters[1].kind = LADDER_24;
+        let mut voice = Voice::new(0);
+        voice.start(
+            Trigger {
+                layer: 0,
+                note: 60,
+                velocity: 100,
+                owner: 0,
+                frame: 0,
+                previous_note: 60.,
+            },
+            &perf.layers[0],
+            192_000.,
+        );
+        let pad = Pad::default();
+        voice.update(&perf, &pad, 192_000., 0, ChannelExpression::default(), 0);
+        assert!(voice.batch_ladders);
+        perf.layers[0].filters[1].resonance = 1.;
+        voice.update(&perf, &pad, 192_000., 16, ChannelExpression::default(), 0);
+        assert!(!voice.batch_ladders);
+    }
+
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    #[test]
+    fn batched_drive_matches_scalar_for_approximation_and_fallback() {
+        for i in -512..512 {
+            let base = i as f32 / 128.;
+            let inputs = [base, -base, base + 0.01, base - 0.01];
+            let actual = super::saturate_four(inputs);
+            for (actual, expected) in actual.into_iter().zip(inputs.map(saturate_voice)) {
+                assert!((actual - expected).abs() <= 3e-7, "{actual} vs {expected}");
+            }
+        }
+    }
 
     #[test]
     fn fast_drive_tracks_tanh_across_the_signal_range() {

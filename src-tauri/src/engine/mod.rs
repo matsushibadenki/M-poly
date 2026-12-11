@@ -121,7 +121,10 @@ impl Engine {
             performance,
             pad: Pad::default(),
             pool: std::array::from_fn(Voice::new),
-            tables: osc::Tables::new(),
+            tables: osc::Tables::new(
+                cfg!(all(target_arch = "aarch64", target_feature = "neon"))
+                    && !ladder::Ladder::oversamples(rate),
+            ),
             inserts: std::array::from_fn(|_| Insert::new(rate)),
             master: Master::new(rate),
             rotation: 0,
@@ -443,16 +446,49 @@ impl Engine {
         self.frame += 1;
         self.control = (self.control + 1) % CONTROL;
         let mut mix = [[0.; 2]; LAYERS];
-        for voice in &mut self.pool {
-            if voice.active {
-                let signal = voice.tick(
-                    &self.performance.layers[voice.layer],
+        let mut mix_voice = |layer: usize, signal: [f32; 2]| {
+            for (bin, sample) in mix[layer].iter_mut().zip(signal) {
+                *bin += sample * 0.34;
+            }
+        };
+        let render_voice = |voice: &mut Voice| {
+            voice.tick(
+                &self.performance.layers[voice.layer],
+                &self.tables,
+                self.amp_smoothing,
+            )
+        };
+        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+        {
+            let (pairs, rest) = self.pool.as_chunks_mut::<2>();
+            for [a, b] in pairs {
+                if let Some([left, right]) = Voice::tick_pair(
+                    a,
+                    b,
+                    &self.performance.layers,
                     &self.tables,
                     self.amp_smoothing,
-                );
-                for (bin, sample) in mix[voice.layer].iter_mut().zip(signal) {
-                    *bin += sample * 0.34;
+                ) {
+                    mix_voice(a.layer, left);
+                    mix_voice(b.layer, right);
+                } else {
+                    for voice in [a, b] {
+                        if voice.active {
+                            mix_voice(voice.layer, render_voice(voice));
+                        }
+                    }
                 }
+            }
+            for voice in rest {
+                if voice.active {
+                    mix_voice(voice.layer, render_voice(voice));
+                }
+            }
+        }
+        #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
+        for voice in &mut self.pool {
+            if voice.active {
+                mix_voice(voice.layer, render_voice(voice));
             }
         }
         let mut output = [0.; 2];

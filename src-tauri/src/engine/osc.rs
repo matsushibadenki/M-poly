@@ -1,17 +1,20 @@
-use std::f32::consts::TAU;
+use std::{f32::consts::TAU, sync::OnceLock};
 
 const SIZE: usize = 512;
 const BANDS: usize = 9;
 const FOLD_SHAPES: usize = 64;
 const FOLD_HARMONICS: usize = 8;
+const FOLD_QUARTER: usize = 2048;
+type FoldQuarter = [f32; FOLD_QUARTER + 1];
 type Cycle = [f32; SIZE + 1];
 
 pub struct Tables {
     bands: Vec<[Cycle; 4]>,
     fold: [[f32; FOLD_HARMONICS]; FOLD_SHAPES + 1],
+    full_fold: Option<&'static [FoldQuarter]>,
 }
 impl Tables {
-    pub fn new() -> Self {
+    pub fn new(enable_fold_table: bool) -> Self {
         let mut bands = Vec::with_capacity(BANDS);
         for band in 0..BANDS {
             let mut frames = [[0.; SIZE + 1]; 4];
@@ -58,7 +61,14 @@ impl Tables {
             let gain = 1. + 4. * shape as f64 / FOLD_SHAPES as f64;
             std::array::from_fn(|i| fold_coefficient(2 * i + 1, gain))
         });
-        Self { bands, fold }
+        static FULL_FOLD: OnceLock<Vec<FoldQuarter>> = OnceLock::new();
+        let full_fold =
+            enable_fold_table.then(|| FULL_FOLD.get_or_init(|| build_full_fold(&fold)).as_slice());
+        Self {
+            bands,
+            fold,
+            full_fold,
+        }
     }
 
     fn read(&self, phase: f32, step: f32, shape: f32) -> f32 {
@@ -73,10 +83,34 @@ impl Tables {
         a + (scan - frame as f32) * (read_frame(&self.bands[band][frame + 1]) - a)
     }
 
-    fn wavefold(&self, phase: f32, step: f32, shape: f32) -> f32 {
-        let scan = shape * FOLD_SHAPES as f32;
-        let lower = (scan as usize).min(FOLD_SHAPES - 1);
-        let blend = scan - lower as f32;
+    fn wavefold(&self, phase: f32, step: f32, shape: f32, use_fold_table: bool) -> f32 {
+        let (lower, blend) = fold_scan(shape);
+        // The highest partial stays below the start of the Nyquist fade.
+        if use_fold_table
+            && step * (2 * FOLD_HARMONICS - 1) as f32 <= 0.45
+            && let Some(table) = self.full_fold
+        {
+            return Self::read_full_fold(table, phase + 0.25 * step, lower, blend);
+        }
+        self.wavefold_partials(phase, step, lower, blend)
+    }
+
+    fn read_full_fold(table: &[FoldQuarter], phase: f32, lower: usize, blend: f32) -> f32 {
+        // Odd sine harmonics mirror within a half-cycle and flip sign between half-cycles.
+        let phase = phase - f32::from(phase >= 1.);
+        let negative = phase >= 0.5;
+        let half = phase - 0.5 * f32::from(negative);
+        let position = (0.25 - (half - 0.25).abs()) * (4 * FOLD_QUARTER) as f32;
+        let index = (position as usize).min(FOLD_QUARTER - 1);
+        let fraction = position - index as f32;
+        let sample = |row: &FoldQuarter| row[index] + fraction * (row[index + 1] - row[index]);
+        let a = sample(&table[lower]);
+        let b = sample(&table[lower + 1]);
+        let value = a + blend * (b - a);
+        if negative { -value } else { value }
+    }
+
+    fn wavefold_partials(&self, phase: f32, step: f32, lower: usize, blend: f32) -> f32 {
         // The old two-point average led the phase by a quarter of a sample.
         let fundamental = ((phase + 0.25 * step) * TAU).sin();
         let recurrence = 2. - 4. * fundamental * fundamental;
@@ -99,6 +133,32 @@ impl Tables {
         }
         signal
     }
+}
+
+fn fold_scan(shape: f32) -> (usize, f32) {
+    let scan = shape * FOLD_SHAPES as f32;
+    let lower = (scan as usize).min(FOLD_SHAPES - 1);
+    (lower, scan - lower as f32)
+}
+
+fn build_full_fold(fold: &[[f32; FOLD_HARMONICS]; FOLD_SHAPES + 1]) -> Vec<FoldQuarter> {
+    let basis: Vec<[f64; FOLD_HARMONICS]> = (0..=FOLD_QUARTER)
+        .map(|i| {
+            let phase = std::f64::consts::FRAC_PI_2 * i as f64 / FOLD_QUARTER as f64;
+            std::array::from_fn(|h| ((2 * h + 1) as f64 * phase).sin())
+        })
+        .collect();
+    fold.iter()
+        .map(|partials| {
+            std::array::from_fn(|i| {
+                partials
+                    .iter()
+                    .zip(&basis[i])
+                    .map(|(&a, &b)| f64::from(a) * b)
+                    .sum::<f64>() as f32
+            })
+        })
+        .collect()
 }
 
 // Odd sine partials of sin(gain * sin(phase)): 2 * J_order(gain).
@@ -135,6 +195,7 @@ pub struct Wave<'a> {
     pub step: f32,
     pub shape: f32,
     pub tables: &'a Tables,
+    pub use_fold_table: bool,
 }
 
 impl Wave<'_> {
@@ -154,7 +215,9 @@ impl Wave<'_> {
             2 => 1. - 4. * (phase - 0.5).abs(),
             3 => (phase * TAU).sin(),
             4 => self.tables.read(phase, self.step, self.shape),
-            5 => self.tables.wavefold(phase, self.step, self.shape),
+            5 => self
+                .tables
+                .wavefold(phase, self.step, self.shape, self.use_fold_table),
             _ => 0.58 * saw() + 0.42 * pulse(),
         }
     }
@@ -306,13 +369,34 @@ mod tests {
     }
 
     #[test]
+    fn wavefold_table_matches_full_partial_sum_and_joins_fade_without_a_jump() {
+        let tables = Tables::new(true);
+        let edge = 0.45 / (2 * FOLD_HARMONICS - 1) as f32;
+        for shape in [0., 0.13, 0.55, 0.94, 1.] {
+            let (lower, blend) = fold_scan(shape);
+            for step in [0.000_1, 0.008, edge.next_down(), edge.next_up(), 0.15] {
+                for i in 0..=4096 {
+                    let phase = i as f32 / 4096.;
+                    let old = tables.wavefold_partials(phase, step, lower, blend);
+                    let new = tables.wavefold(phase, step, shape, true);
+                    assert!(
+                        (old - new).abs() < 4e-6,
+                        "shape {shape}, phase {phase}, step {step}: {old} vs {new}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn sync_preserves_phase_advance_after_a_fractional_master_reset() {
-        let tables = Tables::new();
+        let tables = Tables::new(true);
         let wave = Wave {
             kind: 0,
             step: 0.25,
             shape: 0.5,
             tables: &tables,
+            use_fold_table: true,
         };
         let time = wrap_time(0.9375, 0.25);
         assert_eq!(time, Some(0.25));
@@ -325,13 +409,14 @@ mod tests {
 
     #[test]
     fn sync_follows_free_running_blep_when_no_reset_occurs() {
-        let tables = Tables::new();
+        let tables = Tables::new(true);
         for kind in [0, 1, 6] {
             let wave = Wave {
                 kind,
                 step: 0.125,
                 shape: 0.5,
                 tables: &tables,
+                use_fold_table: true,
             };
             let mut phase = 0.25;
             let mut carry = 0.;
@@ -348,13 +433,14 @@ mod tests {
 
     #[test]
     fn hard_sync_reduces_nonharmonic_energy_at_high_pitch() {
-        let tables = Tables::new();
+        let tables = Tables::new(true);
         let master = 2_900;
         let wave = Wave {
             kind: 0,
             step: 7_100. / RATE as f32,
             shape: 0.5,
             tables: &tables,
+            use_fold_table: true,
         };
         let mut phase = 0.;
         let mut legacy_phase = 0.;
@@ -391,7 +477,7 @@ mod tests {
 
     #[test]
     fn wavefold_keeps_low_pitch_timbre_and_rejects_a_folded_partial() {
-        let tables = Tables::new();
+        let tables = Tables::new(true);
         let shape = 1.;
         let legacy = |phase: f32, step| {
             let fold = |p: f32| ((p * TAU).sin() * 5.).sin();
@@ -401,7 +487,8 @@ mod tests {
         for i in 0..512 {
             let phase = i as f32 / 512.;
             assert!(
-                (tables.wavefold(phase, low_step, shape) - legacy(phase, low_step)).abs() < 0.002
+                (tables.wavefold(phase, low_step, shape, true) - legacy(phase, low_step)).abs()
+                    < 0.002
             );
         }
         let frequency = 7_000;
@@ -411,7 +498,7 @@ mod tests {
         for i in 0..FRAMES {
             let phase = (i * frequency % RATE) as f32 / RATE as f32;
             old.push(legacy(phase, step));
-            new.push(tables.wavefold(phase, step, shape));
+            new.push(tables.wavefold(phase, step, shape, true));
         }
         let folded = 13_000; // The fifth harmonic at 35 kHz folds to 13 kHz.
         assert!(bin_energy(&new, folded) < bin_energy(&old, folded) * 0.001);

@@ -63,7 +63,7 @@ impl Ladder {
         }
     }
 
-    pub fn process(&mut self, input: f32) -> f32 {
+    fn parameters_for_sample(&mut self) -> [f32; 3] {
         if self.remaining > 0 {
             self.remaining -= 1;
             for (parameter, increment) in self.parameters.iter_mut().zip(self.increment) {
@@ -79,7 +79,11 @@ impl Ladder {
         if self.tap_mix != self.target_tap {
             self.tap_mix += (self.target_tap - self.tap_mix).clamp(-TAP_STEP, TAP_STEP);
         }
-        let tap_mix = self.tap_mix;
+        [g, feedback, self.tap_mix]
+    }
+
+    pub fn process(&mut self, input: f32) -> f32 {
+        let [g, feedback, tap_mix] = self.parameters_for_sample();
         let input = input * 1.1;
         if !self.oversampled {
             return self.step(input, g, feedback, tap_mix);
@@ -149,6 +153,12 @@ impl Ladder {
         y[3] * (1. - tap_mix) + y[1] * tap_mix
     }
 }
+
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+mod batch;
+
+#[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+pub(super) use batch::process_four;
 
 /// Bounded rational approximation to tanh, with its analytical derivative.
 #[inline]

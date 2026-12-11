@@ -11,6 +11,31 @@ use std::{hint::black_box, time::Instant};
 const BLOCK: u32 = 128;
 const RATES: [u32; 4] = [44_100, 48_000, 96_000, 192_000];
 
+#[cfg(target_os = "macos")]
+fn thread_cpu_seconds() -> f64 {
+    const CLOCK_THREAD_CPUTIME_ID: i32 = 16;
+    unsafe extern "C" {
+        fn clock_gettime_nsec_np(clock: i32) -> u64;
+    }
+    // SAFETY: the clock is a valid Darwin clock ID. The function takes no pointers.
+    unsafe { clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) as f64 * 1e-9 }
+}
+
+fn report(name: &str, durations: &mut [f64], budget: f64) {
+    durations.sort_unstable_by(f64::total_cmp);
+    let count = durations.len();
+    let average = durations.iter().sum::<f64>() / count as f64;
+    let percentile = |p: usize| 1000. * durations[(count * p / 100).min(count - 1)];
+    let misses = count - durations.partition_point(|&duration| duration <= budget);
+    println!(
+        "  {name:<10} avg {:.3} ms | p50 {:.3} | p95 {:.3} | p99 {:.3} | {misses}/{count} over budget",
+        1000. * average,
+        percentile(50),
+        percentile(95),
+        percentile(99),
+    );
+}
+
 fn measure(rate: u32, mode: &str) {
     let mut patch = Performance::default();
     let layer = patch.layers[0];
@@ -43,29 +68,34 @@ fn measure(rate: u32, mode: &str) {
         black_box(engine.render());
     }
 
-    let mut durations = Vec::with_capacity((rate / BLOCK) as usize);
-    for _ in 0..rate / BLOCK {
+    let blocks = rate / BLOCK;
+    let mut elapsed = Vec::with_capacity(blocks as usize);
+    #[cfg(target_os = "macos")]
+    let mut cpu = Vec::with_capacity(blocks as usize);
+    for _ in 0..blocks {
         let start = Instant::now();
+        #[cfg(target_os = "macos")]
+        let cpu_start = thread_cpu_seconds();
         for _ in 0..BLOCK {
             black_box(engine.render());
         }
-        durations.push(start.elapsed().as_secs_f64());
+        #[cfg(target_os = "macos")]
+        cpu.push(thread_cpu_seconds() - cpu_start);
+        elapsed.push(start.elapsed().as_secs_f64());
     }
-    durations.sort_unstable_by(f64::total_cmp);
-    let p95 = durations[durations.len() * 95 / 100];
     let budget = f64::from(BLOCK) / f64::from(rate);
-    let used = durations.iter().sum::<f64>() / (durations.len() as f64 * budget);
     let name = match mode {
         "factory" => "factory stack",
         "sync" => "sync + wavefold",
         _ => "dual ladder + sync",
     };
     println!(
-        "{rate:>6} Hz | {name:<15} | {POLYPHONY} voices | {:.1}% render time | p95 {:.3}/{:.3} ms",
-        used * 100.,
-        p95 * 1000.,
-        budget * 1000.,
+        "{rate:>6} Hz | {name} | {POLYPHONY} voices | {:.3} ms budget",
+        budget * 1000.
     );
+    report("wall", &mut elapsed, budget);
+    #[cfg(target_os = "macos")]
+    report("thread CPU", &mut cpu, budget);
 }
 
 fn main() {
