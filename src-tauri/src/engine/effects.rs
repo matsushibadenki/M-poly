@@ -17,8 +17,12 @@ impl Line {
         if delay > self.available {
             return 0.;
         }
-        self.samples[(self.cursor + self.samples.len() - delay.min(self.samples.len() - 1))
-            % self.samples.len()][channel]
+        let index = if delay <= self.cursor {
+            self.cursor - delay
+        } else {
+            self.samples.len() - (delay - self.cursor)
+        };
+        self.samples[index][channel]
     }
     fn frac(&self, delay: f32, channel: usize) -> f32 {
         let n = delay as usize;
@@ -120,5 +124,27 @@ impl Master {
             let eq = wet + (wet - 2. * self.low[i]) * (tone - 0.5) * 0.85;
             (eq * self.gain).tanh()
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Line;
+
+    #[test]
+    fn delay_reads_keep_fractional_positions_across_wrap_and_clear() {
+        let mut line = Line::new(5);
+        assert_eq!(line.at(1, 0), 0.);
+        for n in 1..=7 {
+            line.write([n as f32, -(n as f32)]);
+        }
+        assert_eq!(line.at(1, 0), 7.);
+        assert_eq!(line.at(4, 0), 4.);
+        assert_eq!(line.frac(3.25, 1), -4.75);
+        line.clear();
+        assert_eq!(line.at(1, 0), 0.);
+        line.write([11., 12.]);
+        assert_eq!(line.at(1, 1), 12.);
+        assert_eq!(line.at(2, 1), 0.);
     }
 }

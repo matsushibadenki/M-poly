@@ -5,6 +5,7 @@ use super::CONTROL;
 
 pub const RESAMPLER_DELAY: usize = 8;
 const TAP_STEP: f32 = 1. / 64.;
+const RESIDUAL_TOLERANCE: f32 = 5e-7;
 
 #[derive(Default)]
 pub struct Ladder {
@@ -75,7 +76,9 @@ impl Ladder {
 
         let [g, feedback] = self.parameters;
         // Crossfade the taps at the host rate while keeping the ladder's feedback alive.
-        self.tap_mix += (self.target_tap - self.tap_mix).clamp(-TAP_STEP, TAP_STEP);
+        if self.tap_mix != self.target_tap {
+            self.tap_mix += (self.target_tap - self.tap_mix).clamp(-TAP_STEP, TAP_STEP);
+        }
         let tap_mix = self.tap_mix;
         let input = input * 1.1;
         if !self.oversampled {
@@ -128,13 +131,15 @@ impl Ladder {
             let delta2 = error[2] * inv2 + gain2 * delta1;
             let delta3 = error[3] * inv3 + gain3 * delta2;
             y = [y[0] + delta0, y[1] + delta1, y[2] + delta2, y[3] + delta3];
-            if delta0
+            // A curvature bound of 1 limits each nonlinear remainder to
+            // half the square of its input step. Bound both terms per row.
+            let max_step = delta0
                 .abs()
                 .max(delta1.abs())
                 .max(delta2.abs())
                 .max(delta3.abs())
-                < 1e-5
-            {
+                .max((feedback * delta3).abs());
+            if g * max_step * max_step <= RESIDUAL_TOLERANCE {
                 break;
             }
         }
@@ -197,6 +202,27 @@ mod tests {
             }
         }
         2. * projection[0].hypot(projection[1]) / frames as f32
+    }
+
+    #[test]
+    fn adaptive_solver_keeps_the_nonlinear_residual_small() {
+        for g in [0.001, 0.02, 0.1, 0.34] {
+            for feedback in [0., 1.8, 4.25] {
+                let mut ladder = Ladder::default();
+                for i in 0..4096 {
+                    let input = 0.45 * (i as f32 * 0.093).sin() + 0.17 * (i as f32 * 0.79).sin();
+                    let memory = ladder.memory;
+                    ladder.step(input, g, feedback, 0.);
+                    let mut upstream = saturate(input - feedback * ladder.nodes[3]).0;
+                    for (i, node) in ladder.nodes.into_iter().enumerate() {
+                        let output = saturate(node).0;
+                        let residual = memory[i] + g * (upstream - output) - node;
+                        assert!(residual.abs() <= 2e-6, "g={g} k={feedback}: {residual}");
+                        upstream = output;
+                    }
+                }
+            }
+        }
     }
 
     #[test]

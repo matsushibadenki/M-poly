@@ -105,6 +105,19 @@ impl Delay {
     }
 }
 
+// [7/6] Pade approximation to tanh near zero. Keep libm outside the
+// interval where the approximation error is below 2e-6.
+#[inline]
+fn saturate_voice(input: f32) -> f32 {
+    if input.abs() > 3. {
+        return input.tanh();
+    }
+    let square = input * input;
+    let numerator = input * (135_135. + square * (17_325. + square * (378. + square)));
+    let denominator = 135_135. + square * (62_370. + square * (3_150. + 28. * square));
+    numerator / denominator
+}
+
 #[derive(Default)]
 struct FilterState {
     kind: u8,
@@ -140,7 +153,7 @@ impl FilterState {
         }
         let damping = 1.8 - 1.68 * res;
         let [s1, s2] = self.integrators;
-        let input = (input * (1. + res * 0.15)).tanh();
+        let input = saturate_voice(input * (1. + res * 0.15));
         let bp = (s1 + (input - s2) * coeff) / (1. + coeff * (coeff + damping));
         let lp = s2 + coeff * bp;
         self.integrators = [2. * bp - s1, 2. * lp - s2];
@@ -194,12 +207,14 @@ pub struct Voice {
     res: [f32; 2],
     lfo_phase: [f32; 5],
     lfo_hold: [f32; 5],
+    lfo_rates: [(f32, f32); 5],
     rng: u32,
     card_filter: f32,
     card_time: f32,
     card_lfo: f32,
     card_amp: f32,
     velocity: f32,
+    velocity_gain: f32,
     poly_pressure: f32,
     channel_pressure: f32,
     pan: [f32; 2],
@@ -250,12 +265,14 @@ impl Voice {
             res: [0.; 2],
             lfo_phase,
             lfo_hold: [0.; 5],
+            lfo_rates: [(-1., 0.); 5],
             rng,
             card_filter,
             card_time,
             card_lfo,
             card_amp,
             velocity: 0.,
+            velocity_gain: 0.,
             poly_pressure: 0.,
             channel_pressure: 0.,
             pan: [0.707; 2],
@@ -309,6 +326,7 @@ impl Voice {
         self.owner = owner;
         self.start = frame;
         self.velocity = velocity as f32 / 127.;
+        self.velocity_gain = (0.18 + 0.82 * self.velocity).powf(1.35);
         self.poly_pressure = 0.;
         self.channel_pressure = 0.;
         self.pitch = if program.glide > 0. {
@@ -368,13 +386,21 @@ impl Voice {
 
         let mut lfos = [0.; 5];
         for (i, settings) in prog.lfos.iter().enumerate() {
-            let next = self.lfo_phase[i]
-                + Self::lfo_rate(settings.rate) * (1. + 0.12 * self.card_lfo * prog.drift) * dt;
+            let (value, frequency) = &mut self.lfo_rates[i];
+            if *value != settings.rate {
+                *value = settings.rate;
+                *frequency = Self::lfo_rate(settings.rate);
+            }
+            let next =
+                self.lfo_phase[i] + *frequency * (1. + 0.12 * self.card_lfo * prog.drift) * dt;
             if next >= 1. {
                 self.lfo_hold[i] = osc::random(&mut self.rng);
             }
             self.lfo_phase[i] = next.fract();
-            lfos[i] = osc::lfo(settings.wave, self.lfo_phase[i], self.lfo_hold[i]) * settings.depth;
+            if settings.depth > 0. {
+                lfos[i] =
+                    osc::lfo(settings.wave, self.lfo_phase[i], self.lfo_hold[i]) * settings.depth;
+            }
         }
 
         let pressure_alpha = dt / (0.012 + dt);
@@ -429,7 +455,7 @@ impl Voice {
             _ => ((e[0] - 0.022) / 0.978).max(0.).powf(1.13),
         };
         self.amp_target = vca
-            * (0.18 + 0.82 * self.velocity).powf(1.35)
+            * self.velocity_gain
             * prog.level
             * (1. + 0.20 * self.card_amp * prog.drift)
             * (1. + mods[4]).clamp(0., 2.);
@@ -547,14 +573,15 @@ impl Voice {
         bins[0] += 0.65 * extra;
         bins[1] += 0.35 * extra;
         let drive = 0.9 + prog.drive * 3.;
-        let mut a = self.filter[0].tick((bins[0] * drive).tanh(), self.coeff[0], self.res[0]);
+        let mut a =
+            self.filter[0].tick(saturate_voice(bins[0] * drive), self.coeff[0], self.res[0]);
         let mut b_input = bins[1] * drive;
         // Recombine the direct signal and the resampled ladder at the same frame.
         if self.alignment == Alignment::SeriesB {
             b_input = self.filter_delay.process(b_input);
         }
         let mut b = self.filter[1].tick(
-            (b_input + if self.series { a } else { 0. }).tanh(),
+            saturate_voice(b_input + if self.series { a } else { 0. }),
             self.coeff[1],
             self.res[1],
         );
@@ -571,5 +598,18 @@ impl Voice {
             self.tail[i] *= 1. - smooth;
         }
         self.output
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::saturate_voice;
+
+    #[test]
+    fn fast_drive_tracks_tanh_across_the_signal_range() {
+        for i in -8192..=8192 {
+            let x = i as f32 / 1024.;
+            assert!((saturate_voice(x) - x.tanh()).abs() <= 2e-6, "{x}");
+        }
     }
 }
